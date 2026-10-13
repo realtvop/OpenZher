@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import 'package:universal_ble/universal_ble.dart';
 
 import '../../domain/models/access_device.dart';
 import '../crypto/zhuzher_crypto.dart';
@@ -34,14 +34,13 @@ class BleDoorService {
   static const Duration writeTimeout = Duration(milliseconds: 4000);
 
   final Map<String, DiscoveredBlePeripheral> _discoveredByRemoteId = {};
-  final Map<String, BluetoothDevice> _rawDevicesByRemoteId = {};
   final StreamController<List<DiscoveredBlePeripheral>> _discoveredController =
       StreamController<List<DiscoveredBlePeripheral>>.broadcast();
   final StreamController<bool> _scanningController =
       StreamController<bool>.broadcast();
 
-  StreamSubscription<List<ScanResult>>? _scanSub;
-  StreamSubscription<bool>? _isScanningSub;
+  StreamSubscription<BleDevice>? _scanSub;
+  Timer? _scanStopTimer;
   bool _isScanning = false;
 
   Stream<List<DiscoveredBlePeripheral>> get discoveredPeripheralsStream =>
@@ -64,73 +63,67 @@ class BleDoorService {
   }) async {
     if (clearPrevious) {
       _discoveredByRemoteId.clear();
-      _rawDevicesByRemoteId.clear();
       _discoveredController.add(const []);
     }
 
     try {
-      final isSupported = await FlutterBluePlus.isSupported;
-      if (!isSupported) {
-        _setScanning(false);
-        return;
-      }
-
-      final adapterState = await FlutterBluePlus.adapterState.first.timeout(
-        const Duration(seconds: 2),
-        onTimeout: () => BluetoothAdapterState.unknown,
-      );
-      if (adapterState != BluetoothAdapterState.on &&
-          adapterState != BluetoothAdapterState.unknown) {
+      final availability = await UniversalBle.getBluetoothAvailabilityState();
+      if (availability == AvailabilityState.unsupported ||
+          availability == AvailabilityState.poweredOff ||
+          availability == AvailabilityState.unauthorized) {
         _setScanning(false);
         return;
       }
 
       await _scanSub?.cancel();
-      await _isScanningSub?.cancel();
+      _scanStopTimer?.cancel();
 
-      _isScanningSub = FlutterBluePlus.isScanning.listen(_setScanning);
-
-      _scanSub = FlutterBluePlus.onScanResults.listen((results) {
-        var updated = false;
+      _scanSub = UniversalBle.scanStream.listen((device) {
         final now = DateTime.now();
-        for (final result in results) {
-          final advName = _resolveAdvertisedName(result);
-          final rssi = result.rssi;
-          if (!ZhuzherCrypto.isCandidateBleDevice(
-            advertisedName: advName,
-            rssi: rssi,
-          )) {
-            continue;
-          }
-          final remoteId = result.device.remoteId.str;
-          _rawDevicesByRemoteId[remoteId] = result.device;
-          _discoveredByRemoteId[remoteId] = DiscoveredBlePeripheral(
-            remoteId: remoteId,
-            advertisedName: advName,
-            rssi: rssi,
-            seenAt: now,
-          );
-          updated = true;
+        final advName = _resolveAdvertisedName(device);
+        final rssi = device.rssi ?? -127;
+        if (!ZhuzherCrypto.isCandidateBleDevice(
+          advertisedName: advName,
+          rssi: rssi,
+        )) {
+          return;
         }
-        if (updated && !_discoveredController.isClosed) {
+        _discoveredByRemoteId[device.deviceId] = DiscoveredBlePeripheral(
+          remoteId: device.deviceId,
+          advertisedName: advName,
+          rssi: rssi,
+          seenAt: now,
+        );
+        if (!_discoveredController.isClosed) {
           _discoveredController.add(discoveredPeripherals);
         }
-      });
+      }, onError: (_) => _setScanning(false));
 
       _setScanning(true);
-      await FlutterBluePlus.startScan(
-        timeout: timeout,
-        androidScanMode: AndroidScanMode.lowLatency,
+      await UniversalBle.startScan(
+        platformConfig: PlatformConfig(
+          android: AndroidOptions(
+            requestLocationPermission: false,
+            scanMode: AndroidScanMode.lowLatency,
+            callbackType: const [AndroidScanCallbackType.allMatches],
+            legacy: true,
+          ),
+        ),
       );
+      _scanStopTimer = Timer(timeout, () => unawaited(stopScan()));
     } catch (_) {
       _setScanning(false);
     }
   }
 
   Future<void> stopScan() async {
+    _scanStopTimer?.cancel();
+    _scanStopTimer = null;
     try {
-      await FlutterBluePlus.stopScan();
+      await UniversalBle.stopScan();
     } catch (_) {}
+    await _scanSub?.cancel();
+    _scanSub = null;
     _setScanning(false);
   }
 
@@ -143,20 +136,21 @@ class BleDoorService {
     }
   }
 
-  String _resolveAdvertisedName(ScanResult result) {
-    final adv = result.advertisementData.advName.trim();
-    if (adv.isNotEmpty) return adv;
-    final platform = result.device.platformName.trim();
-    return platform;
+  String _resolveAdvertisedName(BleDevice device) {
+    final name = device.name?.trim() ?? '';
+    if (name.isNotEmpty) return name;
+    return device.rawName?.trim() ?? '';
   }
 
   /// §6.1 Finds the best matching peripheral (sorted by descending RSSI) for a target `devId`.
   DiscoveredBlePeripheral? findBestMatchForDevice(String devId) {
     final matches = discoveredPeripherals
-        .where((p) => ZhuzherCrypto.isMatchBleDevice(
-              advertisedName: p.advertisedName,
-              devId: devId,
-            ))
+        .where(
+          (p) => ZhuzherCrypto.isMatchBleDevice(
+            advertisedName: p.advertisedName,
+            devId: devId,
+          ),
+        )
         .toList();
     if (matches.isEmpty) return null;
     matches.sort((a, b) => b.rssi.compareTo(a.rssi));
@@ -174,22 +168,18 @@ class BleDoorService {
     String? devicePwd,
     bool broadcastOpenAll = false,
   }) async {
-    final isSupported = await FlutterBluePlus.isSupported;
-    if (!isSupported) {
+    final availability = await UniversalBle.getBluetoothAvailabilityState();
+    if (availability == AvailabilityState.unsupported) {
       throw const BleException(40008, '当前设备不支持蓝牙低功耗 (BLE)');
     }
-
-    final adapterState = await FlutterBluePlus.adapterState.first.timeout(
-      const Duration(seconds: 2),
-      onTimeout: () => BluetoothAdapterState.unknown,
-    );
-    if (adapterState != BluetoothAdapterState.on) {
+    if (availability != AvailabilityState.poweredOn) {
       throw const BleException(40008, '请先开启系统蓝牙');
     }
 
     // Check existing scan cache first; if empty or no match, run a 2000ms low-latency scan (§6.1)
-    DiscoveredBlePeripheral? targetPeripheral =
-        broadcastOpenAll ? null : findBestMatchForDevice(devId);
+    DiscoveredBlePeripheral? targetPeripheral = broadcastOpenAll
+        ? null
+        : findBestMatchForDevice(devId);
 
     if (targetPeripheral == null) {
       await startScan(timeout: scanTimeout);
@@ -246,9 +236,6 @@ class BleDoorService {
     String? encryptInfo,
     String? devicePwd,
   }) async {
-    final device = _rawDevicesByRemoteId[peripheral.remoteId] ??
-        BluetoothDevice.fromId(peripheral.remoteId);
-
     final endpoints = _resolveGattEndpointsAndPayload(
       advertisedName: peripheral.advertisedName,
       projectCode: projectCode,
@@ -259,56 +246,95 @@ class BleDoorService {
       devicePwd: devicePwd,
     );
 
-    StreamSubscription<List<int>>? notifySub;
+    StreamSubscription<Uint8List>? notifySub;
     try {
-      await device.connect(
-        license: License.nonprofit,
+      await UniversalBle.connect(
+        peripheral.remoteId,
         timeout: connectTimeout,
         autoConnect: false,
       );
 
-      final services = await device.discoverServices().timeout(connectTimeout);
-      BluetoothCharacteristic? notifyChar;
-      BluetoothCharacteristic? writeChar;
+      final services = await UniversalBle.discoverServices(
+        peripheral.remoteId,
+        timeout: connectTimeout,
+      );
+      ({String serviceUuid, BleCharacteristic characteristic})? notifyEndpoint;
+      ({String serviceUuid, BleCharacteristic characteristic})? writeEndpoint;
 
       for (final service in services) {
         for (final c in service.characteristics) {
-          final uuidStr = c.characteristicUuid.str128.toLowerCase();
-          if (uuidStr == endpoints.notifyUuid) {
-            notifyChar = c;
+          if (BleUuidParser.compareStrings(c.uuid, endpoints.notifyUuid)) {
+            notifyEndpoint = (serviceUuid: service.uuid, characteristic: c);
           }
-          if (uuidStr == endpoints.writeUuid) {
-            writeChar = c;
+          if (BleUuidParser.compareStrings(c.uuid, endpoints.writeUuid)) {
+            writeEndpoint = (serviceUuid: service.uuid, characteristic: c);
           }
         }
       }
 
-      if (writeChar == null) {
+      if (writeEndpoint == null) {
         throw const BleException(30003, '未找到门禁蓝牙写入特征值');
       }
 
       final completer = Completer<({bool isSuccess, String message})>();
 
-      if (notifyChar != null) {
-        await notifyChar.setNotifyValue(true);
-        notifySub = notifyChar.onValueReceived.listen((bytes) {
-          if (bytes.isNotEmpty && !completer.isCompleted) {
-            completer.complete(ZhuzherCrypto.parseBleNotification(bytes));
-          }
-        });
+      if (notifyEndpoint != null) {
+        final notifyChar = notifyEndpoint.characteristic;
+        notifySub =
+            UniversalBle.characteristicValueStream(
+              peripheral.remoteId,
+              notifyChar.uuid,
+            ).listen((bytes) {
+              if (bytes.isNotEmpty && !completer.isCompleted) {
+                completer.complete(ZhuzherCrypto.parseBleNotification(bytes));
+              }
+            });
+        if (notifyChar.properties.contains(CharacteristicProperty.notify)) {
+          await UniversalBle.subscribeNotifications(
+            peripheral.remoteId,
+            notifyEndpoint.serviceUuid,
+            notifyChar.uuid,
+            timeout: connectTimeout,
+          );
+        } else if (notifyChar.properties.contains(
+          CharacteristicProperty.indicate,
+        )) {
+          await UniversalBle.subscribeIndications(
+            peripheral.remoteId,
+            notifyEndpoint.serviceUuid,
+            notifyChar.uuid,
+            timeout: connectTimeout,
+          );
+        } else {
+          await notifySub.cancel();
+          notifySub = null;
+          notifyEndpoint = null;
+        }
       }
 
       // §6.2 Split frame into 20-byte chunks and write sequentially
-      final chunks = ZhuzherCrypto.chunkBlePayload(endpoints.frame, chunkSize: 20);
-      final withoutResponse = writeChar.properties.writeWithoutResponse &&
-          !writeChar.properties.write;
+      final chunks = ZhuzherCrypto.chunkBlePayload(
+        endpoints.frame,
+        chunkSize: 20,
+      );
+      final writeChar = writeEndpoint.characteristic;
+      final withoutResponse =
+          writeChar.properties.contains(
+            CharacteristicProperty.writeWithoutResponse,
+          ) &&
+          !writeChar.properties.contains(CharacteristicProperty.write);
       for (final chunk in chunks) {
-        await writeChar
-            .write(chunk, withoutResponse: withoutResponse)
-            .timeout(writeTimeout);
+        await UniversalBle.write(
+          peripheral.remoteId,
+          writeEndpoint.serviceUuid,
+          writeChar.uuid,
+          chunk,
+          withoutResponse: withoutResponse,
+          timeout: writeTimeout,
+        );
       }
 
-      if (notifyChar == null) {
+      if (notifyEndpoint == null) {
         return '蓝牙指令已发送';
       }
 
@@ -326,14 +352,17 @@ class BleDoorService {
     } finally {
       await notifySub?.cancel();
       try {
-        await device.disconnect();
+        await UniversalBle.disconnect(
+          peripheral.remoteId,
+          timeout: connectTimeout,
+        );
       } catch (_) {}
     }
   }
 
   /// §6.3 & §6.4 Resolves vendor notify/write UUIDs and constructs the frame bytes.
   ({String notifyUuid, String writeUuid, Uint8List frame})
-      _resolveGattEndpointsAndPayload({
+  _resolveGattEndpointsAndPayload({
     required String advertisedName,
     required String projectCode,
     required String buildingCode,
@@ -387,11 +416,7 @@ class BleDoorService {
       final frame = (devicePwd != null && devicePwd.isNotEmpty)
           ? ZhuzherCrypto.decodeXmSrDeviceKey(devicePwd)
           : Uint8List(0);
-      return (
-        notifyUuid: uuidNotifySr,
-        writeUuid: uuidWriteSr,
-        frame: frame,
-      );
+      return (notifyUuid: uuidNotifySr, writeUuid: uuidWriteSr, frame: frame);
     }
 
     if (upper.startsWith('VK')) {
@@ -428,8 +453,8 @@ class BleDoorService {
   }
 
   void dispose() {
+    _scanStopTimer?.cancel();
     _scanSub?.cancel();
-    _isScanningSub?.cancel();
     _discoveredController.close();
     _scanningController.close();
   }
