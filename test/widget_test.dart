@@ -1,6 +1,3 @@
-import 'dart:async';
-
-import 'package:flutter/services.dart';
 import 'package:flutter_app/data/crypto/zhuzher_crypto.dart';
 import 'package:flutter_app/data/repositories/auth_repository.dart';
 import 'package:flutter_app/data/services/api_client.dart';
@@ -9,7 +6,6 @@ import 'package:flutter_app/data/services/local_storage_service.dart';
 import 'package:flutter_app/domain/models/access_device.dart';
 import 'package:flutter_app/domain/models/auto_unlock_settings.dart';
 import 'package:flutter_app/domain/models/user_session.dart';
-import 'package:flutter_app/main.dart';
 import 'package:flutter_app/ui/core/theme/expressive_theme.dart';
 import 'package:flutter_app/ui/features/auth/view_models/login_view_model.dart';
 import 'package:flutter_app/ui/features/auth/views/login_screen.dart';
@@ -124,29 +120,6 @@ void main() {
         isFalse,
       );
     });
-  });
-
-  testWidgets('bootstrap paints before platform initialization completes', (
-    tester,
-  ) async {
-    SharedPreferences.setMockInitialValues({});
-    const channel = MethodChannel('github.realtvop.openzher/device_info');
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    final deviceInfo = Completer<Map<String, String>>();
-    messenger.setMockMethodCallHandler(channel, (_) => deviceInfo.future);
-    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-
-    await tester.pumpWidget(const OpenZherBootstrap());
-
-    expect(find.byKey(const ValueKey('startup-view')), findsOneWidget);
-    expect(find.byKey(const ValueKey('login_screen')), findsNothing);
-
-    deviceInfo.complete({'model': 'Test Model', 'osVersion': '1.0'});
-    await tester.pumpAndSettle();
-
-    expect(find.byKey(const ValueKey('startup-view')), findsNothing);
-    expect(find.byKey(const ValueKey('login_screen')), findsOneWidget);
   });
 
   testWidgets('LoginScreen renders Material 3 Expressive login form', (

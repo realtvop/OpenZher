@@ -17,153 +17,43 @@ import 'ui/features/auth/views/login_screen.dart';
 import 'ui/features/home/view_models/home_view_model.dart';
 import 'ui/features/home/views/home_screen.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const OpenZherBootstrap());
-}
+  // Both calls use platform channels, so start them together rather than
+  // adding their latency serially before the first useful screen.
+  final storageFuture = LocalStorageService.create();
+  final deviceInfoFuture = DeviceInfoService.load();
+  final storage = await storageFuture;
+  final deviceInfo = await deviceInfoFuture;
+  final apiClient = ZhuzherApiClient(
+    storage: storage,
+    deviceInfo: deviceInfo,
+  );
+  final authRepository = AuthRepository(
+    apiClient: apiClient,
+    storage: storage,
+  );
+  final accessRepository = AccessRepository(
+    apiClient: apiClient,
+    storage: storage,
+    bleService: BleDoorService(),
+  );
 
-class OpenZherBootstrap extends StatefulWidget {
-  const OpenZherBootstrap({super.key});
-
-  @override
-  State<OpenZherBootstrap> createState() => _OpenZherBootstrapState();
-}
-
-class _OpenZherBootstrapState extends State<OpenZherBootstrap> {
-  _AppDependencies? _dependencies;
-  Object? _startupError;
-  bool _isInitializing = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _initialize();
+  var initialSession = authRepository.restoreCachedSession();
+  // An expired token cannot safely enter Home. A still-valid token is
+  // refreshed after Home's first frame instead.
+  if (initialSession?.isExpired == true) {
+    initialSession = await authRepository.refreshSessionIfNeeded();
   }
 
-  Future<void> _initialize() async {
-    if (_isInitializing) return;
-    _isInitializing = true;
-    if (_startupError != null) {
-      setState(() => _startupError = null);
-    }
-
-    try {
-      // Both calls use platform channels, so start them together rather than
-      // adding their latency serially before the first useful screen.
-      final storageFuture = LocalStorageService.create();
-      final deviceInfoFuture = DeviceInfoService.load();
-      final storage = await storageFuture;
-      final deviceInfo = await deviceInfoFuture;
-      final apiClient = ZhuzherApiClient(
-        storage: storage,
-        deviceInfo: deviceInfo,
-      );
-      final authRepository = AuthRepository(
-        apiClient: apiClient,
-        storage: storage,
-      );
-      final accessRepository = AccessRepository(
-        apiClient: apiClient,
-        storage: storage,
-        bleService: BleDoorService(),
-      );
-
-      var initialSession = authRepository.restoreCachedSession();
-      // An expired token cannot safely enter Home. Refresh it while the app's
-      // lightweight startup frame remains visible. A still-valid token is
-      // refreshed after Home's first frame instead.
-      if (initialSession?.isExpired == true) {
-        initialSession = await authRepository.refreshSessionIfNeeded();
-      }
-
-      if (!mounted) return;
-      setState(() {
-        _dependencies = _AppDependencies(
-          storage: storage,
-          authRepository: authRepository,
-          accessRepository: accessRepository,
-          initialSession: initialSession,
-        );
-      });
-    } catch (error) {
-      if (mounted) setState(() => _startupError = error);
-    } finally {
-      _isInitializing = false;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final dependencies = _dependencies;
-    if (dependencies == null) {
-      return _StartupView(
-        hasError: _startupError != null,
-        onRetry: _initialize,
-      );
-    }
-
-    return ZhuzherApp(
-      storage: dependencies.storage,
-      authRepository: dependencies.authRepository,
-      accessRepository: dependencies.accessRepository,
-      initialSession: dependencies.initialSession,
-    );
-  }
-}
-
-class _AppDependencies {
-  final LocalStorageService storage;
-  final AuthRepository authRepository;
-  final AccessRepository accessRepository;
-  final UserSession? initialSession;
-
-  const _AppDependencies({
-    required this.storage,
-    required this.authRepository,
-    required this.accessRepository,
-    required this.initialSession,
-  });
-}
-
-class _StartupView extends StatelessWidget {
-  final bool hasError;
-  final VoidCallback onRetry;
-
-  const _StartupView({required this.hasError, required this.onRetry});
-
-  @override
-  Widget build(BuildContext context) {
-    return Directionality(
-      textDirection: TextDirection.ltr,
-      child: ColoredBox(
-        color: const Color(0xFFF7FBF7),
-        child: Center(
-          child: Semantics(
-            liveRegion: true,
-            label: hasError ? '启动失败，点按重试' : '正在启动开这儿',
-            button: hasError,
-            child: GestureDetector(
-              key: const ValueKey('startup-view'),
-              onTap: hasError ? onRetry : null,
-              child: Padding(
-                padding: const EdgeInsets.all(32),
-                child: Text(
-                  hasError ? '启动失败\n点按重试' : '开这儿',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Color(0xFF173829),
-                    fontSize: 28,
-                    fontWeight: FontWeight.w700,
-                    height: 1.5,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  runApp(
+    ZhuzherApp(
+      storage: storage,
+      authRepository: authRepository,
+      accessRepository: accessRepository,
+      initialSession: initialSession,
+    ),
+  );
 }
 
 class ZhuzherApp extends StatefulWidget {
