@@ -9,8 +9,10 @@ import 'package:flutter_app/domain/models/user_session.dart';
 import 'package:flutter_app/ui/core/theme/expressive_theme.dart';
 import 'package:flutter_app/ui/features/auth/view_models/login_view_model.dart';
 import 'package:flutter_app/ui/features/auth/views/login_screen.dart';
+import 'package:flutter_app/ui/features/home/views/widgets/device_tile.dart';
 import 'package:flutter_app/ui/features/home/views/widgets/quick_device_list.dart';
 import 'package:flutter_app/ui/features/settings/views/settings_screen.dart';
+import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:material_ui/material_ui.dart';
@@ -299,5 +301,145 @@ void main() {
     expect(reorderedKeys, [
       ['door-south', 'door-north'],
     ]);
+  });
+
+  testWidgets('DeviceTile swipe right reveals favorite toggle action and triggers callback', (
+    tester,
+  ) async {
+    const door = AccessDevice(
+      uniqueKey: 'test-door-fav',
+      id: 'fav-1',
+      code: 'fav-1',
+      name: '侧门',
+      vendor: DeviceVendorType.easygo,
+      supportsBluetooth: true,
+      supportsRemote: true,
+      isFavorite: false,
+    );
+    var favoriteToggled = false;
+
+    await tester.pumpWidget(
+      M3EMaterialApp(
+        data: ExpressiveTheme.lightData(),
+        autoTheming: false,
+        dynamicColoring: false,
+        home: Scaffold(
+          body: DeviceTile(
+            device: door,
+            isOpening: false,
+            showFavoriteButton: false,
+            showLocationButton: false,
+            onToggleFavorite: () => favoriteToggled = true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('设为常用'), findsNothing);
+
+    // Swipe right (from left to right)
+    await tester.drag(find.text('侧门'), const Offset(300, 0));
+    await tester.pumpAndSettle();
+
+    expect(find.text('设为常用'), findsOneWidget);
+    await tester.tap(find.text('设为常用'));
+    await tester.pumpAndSettle();
+
+    expect(favoriteToggled, isTrue);
+  });
+
+  testWidgets('DeviceTile swipe left reveals delete location action and triggers callback', (
+    tester,
+  ) async {
+    const door = AccessDevice(
+      uniqueKey: 'test-door-loc',
+      id: 'loc-1',
+      code: 'loc-1',
+      name: '地库门',
+      vendor: DeviceVendorType.easygo,
+      supportsBluetooth: true,
+      supportsRemote: true,
+      isFavorite: true,
+    );
+    var deleteLocationCalled = false;
+
+    await tester.pumpWidget(
+      M3EMaterialApp(
+        data: ExpressiveTheme.lightData(),
+        autoTheming: false,
+        dynamicColoring: false,
+        home: Scaffold(
+          body: DeviceTile(
+            device: door,
+            isOpening: false,
+            hasSavedLocation: true,
+            showFavoriteButton: false,
+            showLocationButton: false,
+            onDeleteLocation: () => deleteLocationCalled = true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('删除定位'), findsNothing);
+
+    // Swipe left (from right to left)
+    await tester.drag(find.text('地库门'), const Offset(-300, 0));
+    await tester.pumpAndSettle();
+
+    expect(find.text('删除定位'), findsOneWidget);
+    await tester.tap(find.text('删除定位'));
+    await tester.pumpAndSettle();
+
+    expect(deleteLocationCalled, isTrue);
+  });
+
+  testWidgets('QuickDeviceList supports swipe right to toggle favorite', (
+    tester,
+  ) async {
+    const testDoor = AccessDevice(
+      uniqueKey: 'quick-door-1',
+      id: 'quick-1',
+      code: 'quick-1',
+      name: '快捷大门',
+      vendor: DeviceVendorType.easygo,
+      supportsBluetooth: true,
+      supportsRemote: true,
+      isFavorite: true,
+    );
+    AccessDevice? toggledDevice;
+
+    await tester.pumpWidget(
+      M3EMaterialApp(
+        data: ExpressiveTheme.lightData(),
+        autoTheming: false,
+        dynamicColoring: false,
+        home: Scaffold(
+          body: QuickDeviceList(
+            devices: const [testDoor],
+            openingDeviceKey: null,
+            recentResultFor: (_) => null,
+            onOpen: (_) {},
+            onToggleFavorite: (device) => toggledDevice = device,
+            onReorder: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('取消常用'), findsNothing);
+
+    // Swipe right to reveal action
+    await tester.drag(find.text('快捷大门'), const Offset(300, 0));
+    await tester.pumpAndSettle();
+
+    expect(find.text('取消常用'), findsOneWidget);
+    await tester.tap(find.text('取消常用'));
+    await tester.pumpAndSettle();
+
+    expect(toggledDevice?.uniqueKey, equals('quick-door-1'));
   });
 }

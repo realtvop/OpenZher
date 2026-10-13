@@ -1,3 +1,4 @@
+import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -11,7 +12,9 @@ class DeviceTile extends StatelessWidget {
   final VoidCallback? onToggleFavorite;
   final VoidCallback? onDeleteLocation;
   final bool showFavoriteButton;
+  final bool showLocationButton;
   final bool hasSavedLocation;
+  final bool enableSwipe;
 
   const DeviceTile({
     super.key,
@@ -21,7 +24,9 @@ class DeviceTile extends StatelessWidget {
     this.onDeleteLocation,
     this.recentResult,
     this.showFavoriteButton = true,
+    this.showLocationButton = true,
     this.hasSavedLocation = false,
+    this.enableSwipe = true,
   });
 
   @override
@@ -31,7 +36,7 @@ class DeviceTile extends StatelessWidget {
     final isSuccess = recentResult?.isSuccess == true;
     final isBleNearby = device.isBleNearby;
 
-    return Padding(
+    final tileContent = Padding(
       padding: EdgeInsets.fromLTRB(
         showFavoriteButton ? 8 : 16,
         12,
@@ -77,6 +82,15 @@ class DeviceTile extends StatelessWidget {
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    if (device.isFavorite && !showFavoriteButton)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: Icon(
+                          M3EIcons.star_rounded,
+                          size: 16,
+                          color: scheme.primary,
+                        ),
+                      ),
                     if (!device.isOnline)
                       Padding(
                         padding: const EdgeInsets.only(right: 8),
@@ -96,21 +110,34 @@ class DeviceTile extends StatelessWidget {
                         ),
                       ),
                     if (device.supportsBluetooth)
+                      Padding(
+                        padding: EdgeInsets.only(
+                          right: (hasSavedLocation && !showLocationButton)
+                              ? 8
+                              : 0,
+                        ),
+                        child: Icon(
+                          isBleNearby
+                              ? M3EIcons.bluetooth_connected_rounded
+                              : M3EIcons.bluetooth_rounded,
+                          size: 16,
+                          color: isBleNearby
+                              ? scheme.primary
+                              : scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    if (hasSavedLocation && !showLocationButton)
                       Icon(
-                        isBleNearby
-                            ? M3EIcons.bluetooth_connected_rounded
-                            : M3EIcons.bluetooth_rounded,
+                        M3EIcons.location_on_rounded,
                         size: 16,
-                        color: isBleNearby
-                            ? scheme.primary
-                            : scheme.onSurfaceVariant,
+                        color: scheme.primary,
                       ),
                   ],
                 ),
               ],
             ),
           ),
-          if (hasSavedLocation)
+          if (hasSavedLocation && showLocationButton)
             M3EIconButton(
               key: ValueKey('saved-location-${device.uniqueKey}'),
               variant: M3EIconButtonVariant.standard,
@@ -137,6 +164,61 @@ class DeviceTile extends StatelessWidget {
           ],
         ],
       ),
+    );
+
+    if (!enableSwipe) {
+      return tileContent;
+    }
+
+    final hasEndAction = hasSavedLocation && onDeleteLocation != null;
+    final hasStartAction = onToggleFavorite != null;
+
+    if (!hasStartAction && !hasEndAction) {
+      return tileContent;
+    }
+
+    return Slidable(
+      key: ValueKey('slidable-${device.uniqueKey}'),
+      groupTag: 'doors',
+      startActionPane: hasStartAction
+          ? ActionPane(
+              motion: const DrawerMotion(),
+              extentRatio: 0.28,
+              children: [
+                SlidableAction(
+                  key: ValueKey('swipe-favorite-${device.uniqueKey}'),
+                  onPressed: (_) => onToggleFavorite?.call(),
+                  backgroundColor: device.isFavorite
+                      ? scheme.secondaryContainer
+                      : scheme.primaryContainer,
+                  foregroundColor: device.isFavorite
+                      ? scheme.onSecondaryContainer
+                      : scheme.onPrimaryContainer,
+                  icon: device.isFavorite
+                      ? M3EIcons.star_rounded
+                      : M3EIcons.star_outline_rounded,
+                  label: device.isFavorite ? '取消常用' : '设为常用',
+                ),
+              ],
+            )
+          : null,
+      endActionPane: hasEndAction
+          ? ActionPane(
+              motion: const DrawerMotion(),
+              extentRatio: 0.28,
+              children: [
+                SlidableAction(
+                  key: ValueKey('swipe-delete-location-${device.uniqueKey}'),
+                  onPressed: (_) => onDeleteLocation?.call(),
+                  backgroundColor: scheme.errorContainer,
+                  foregroundColor: scheme.onErrorContainer,
+                  icon: M3EIcons.location_off_rounded,
+                  label: '删除定位',
+                ),
+              ],
+            )
+          : null,
+      child: tileContent,
     );
   }
 }

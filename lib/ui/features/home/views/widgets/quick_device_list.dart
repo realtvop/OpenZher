@@ -13,6 +13,7 @@ class QuickDeviceList extends StatefulWidget {
   final bool Function(String deviceKey)? hasSavedLocation;
   final ValueChanged<AccessDevice> onOpen;
   final ValueChanged<AccessDevice>? onDeleteLocation;
+  final ValueChanged<AccessDevice>? onToggleFavorite;
   final ValueChanged<List<String>> onReorder;
 
   const QuickDeviceList({
@@ -23,6 +24,7 @@ class QuickDeviceList extends StatefulWidget {
     this.hasSavedLocation,
     required this.onOpen,
     this.onDeleteLocation,
+    this.onToggleFavorite,
     required this.onReorder,
   });
 
@@ -33,6 +35,11 @@ class QuickDeviceList extends StatefulWidget {
 class _QuickDeviceListState extends State<QuickDeviceList> {
   late List<AccessDevice> _previewDevices;
   String? _draggingKey;
+
+  final Map<String, GlobalKey> _draggableKeys = {};
+
+  GlobalKey _keyFor(String key) =>
+      _draggableKeys.putIfAbsent(key, () => GlobalKey(debugLabel: 'draggable-$key'));
 
   @override
   void initState() {
@@ -81,12 +88,12 @@ class _QuickDeviceListState extends State<QuickDeviceList> {
 
     setState(() {
       _draggingKey = null;
-      if (!details.wasAccepted) {
+      if (!changed && !details.wasAccepted) {
         _previewDevices = List.of(widget.devices);
       }
     });
 
-    if (details.wasAccepted && changed) {
+    if (changed) {
       widget.onReorder(orderedKeys);
     }
   }
@@ -106,9 +113,12 @@ class _QuickDeviceListState extends State<QuickDeviceList> {
         return LayoutBuilder(
           key: ValueKey('quick-device-${device.uniqueKey}'),
           builder: (context, constraints) => DragTarget<String>(
-            onWillAcceptWithDetails: (details) =>
-                details.data != device.uniqueKey,
-            onMove: (details) => _previewMove(details.data, device.uniqueKey),
+            onWillAcceptWithDetails: (details) => true,
+            onMove: (details) {
+              if (details.data != device.uniqueKey) {
+                _previewMove(details.data, device.uniqueKey);
+              }
+            },
             onAcceptWithDetails: (_) {},
             builder: (context, candidates, _) {
               final tile = DeviceTile(
@@ -120,7 +130,12 @@ class _QuickDeviceListState extends State<QuickDeviceList> {
                 onDeleteLocation: widget.onDeleteLocation == null
                     ? null
                     : () => widget.onDeleteLocation!(device),
+                onToggleFavorite: widget.onToggleFavorite == null
+                    ? null
+                    : () => widget.onToggleFavorite!(device),
                 showFavoriteButton: false,
+                showLocationButton: false,
+                enableSwipe: _draggingKey == null,
               );
               final highlightedTile = ColoredBox(
                 color: candidates.isEmpty
@@ -130,8 +145,9 @@ class _QuickDeviceListState extends State<QuickDeviceList> {
               );
               return Semantics(
                 label: device.name,
-                hint: '长按并拖动以调整顺序，拖动过程中会实时预览',
+                hint: '长按并拖动以调整顺序，左右滑动查看快捷操作',
                 child: LongPressDraggable<String>(
+                  key: _keyFor(device.uniqueKey),
                   data: device.uniqueKey,
                   maxSimultaneousDrags: _previewDevices.length > 1 ? 1 : 0,
                   onDragStarted: () => _startDrag(device.uniqueKey),
@@ -144,7 +160,17 @@ class _QuickDeviceListState extends State<QuickDeviceList> {
                       shadowColor: scheme.shadow,
                       borderRadius: BorderRadius.circular(16),
                       clipBehavior: Clip.antiAlias,
-                      child: tile,
+                      child: DeviceTile(
+                        device: device,
+                        isOpening: widget.openingDeviceKey == device.uniqueKey,
+                        recentResult: widget.recentResultFor(device.uniqueKey),
+                        hasSavedLocation: widget.hasSavedLocation
+                                ?.call(device.uniqueKey) ??
+                            false,
+                        showFavoriteButton: false,
+                        showLocationButton: false,
+                        enableSwipe: false,
+                      ),
                     ),
                   ),
                   childWhenDragging: Opacity(

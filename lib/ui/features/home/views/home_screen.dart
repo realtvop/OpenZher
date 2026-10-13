@@ -1,3 +1,4 @@
+import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -224,9 +225,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 vm.loadAllData(),
               ]);
             },
-            child: CustomScrollView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              slivers: [
+            child: SlidableAutoCloseBehavior(
+              child: CustomScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                slivers: [
                 SliverPadding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
                   sliver: SliverList(
@@ -311,6 +313,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             hasSavedLocation: vm.hasSavedDoorLocation,
                             onOpen: _handleOpenDoor,
                             onDeleteLocation: _confirmDeleteDoorLocation,
+                            onToggleFavorite: vm.toggleFavorite,
                             onReorder: vm.reorderQuickDevices,
                           ),
                           const SizedBox(height: 12),
@@ -410,7 +413,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                                   _confirmDeleteDoorLocation(
                                                     device,
                                                   ),
-                                              showFavoriteButton: true,
+                                              showFavoriteButton: false,
+                                              showLocationButton: false,
                                               onToggleFavorite: () =>
                                                   vm.toggleFavorite(device),
                                             );
@@ -430,8 +434,9 @@ class _HomeScreenState extends State<HomeScreen> {
               ],
             ),
           ),
-        );
-      },
-    );
+        ),
+      );
+    },
+  );
   }
 }
