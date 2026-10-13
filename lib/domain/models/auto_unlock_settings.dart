@@ -59,12 +59,14 @@ class AutoUnlockSettings {
   final double radiusMeters;
   final AutoUnlockPriority priority;
   final Map<String, DoorLocation> doorLocations;
+  final List<String> doorOrder;
 
   const AutoUnlockSettings({
     this.enabled = false,
     this.radiusMeters = defaultRadiusMeters,
     this.priority = AutoUnlockPriority.remoteFirst,
     this.doorLocations = const {},
+    this.doorOrder = const [],
   });
 
   factory AutoUnlockSettings.fromJson(Map<String, dynamic> json) {
@@ -91,6 +93,10 @@ class AutoUnlockSettings {
     );
     final radius =
         (json['radiusMeters'] as num?)?.toDouble() ?? defaultRadiusMeters;
+    final rawDoorOrder = json['doorOrder'];
+    final doorOrder = rawDoorOrder is List
+        ? rawDoorOrder.map((value) => value.toString()).toList()
+        : const <String>[];
 
     return AutoUnlockSettings(
       enabled: json['enabled'] == true,
@@ -99,6 +105,7 @@ class AutoUnlockSettings {
           .toDouble(),
       priority: priority,
       doorLocations: Map.unmodifiable(locations),
+      doorOrder: List.unmodifiable(doorOrder),
     );
   }
 
@@ -106,6 +113,7 @@ class AutoUnlockSettings {
     'enabled': enabled,
     'radiusMeters': radiusMeters,
     'priority': priority.name,
+    'doorOrder': orderedDoorKeys,
     'doorLocations': {
       for (final entry in doorLocations.entries)
         entry.key: entry.value.toJson(),
@@ -114,11 +122,24 @@ class AutoUnlockSettings {
 
   double get correctionThresholdMeters => math.max(30, radiusMeters * 2);
 
+  List<String> get orderedDoorKeys {
+    final seen = <String>{};
+    return List.unmodifiable(
+      [...doorOrder, ...doorLocations.keys].where(
+        (key) => doorLocations.containsKey(key) && seen.add(key),
+      ),
+    );
+  }
+
+  List<DoorLocation> get orderedDoorLocations =>
+      List.unmodifiable(orderedDoorKeys.map((key) => doorLocations[key]!));
+
   AutoUnlockSettings copyWith({
     bool? enabled,
     double? radiusMeters,
     AutoUnlockPriority? priority,
     Map<String, DoorLocation>? doorLocations,
+    List<String>? doorOrder,
   }) {
     return AutoUnlockSettings(
       enabled: enabled ?? this.enabled,
@@ -127,12 +148,28 @@ class AutoUnlockSettings {
           .toDouble(),
       priority: priority ?? this.priority,
       doorLocations: Map.unmodifiable(doorLocations ?? this.doorLocations),
+      doorOrder: List.unmodifiable(doorOrder ?? this.doorOrder),
     );
   }
 
   AutoUnlockSettings withDoorLocation(DoorLocation location) {
+    final order = [...orderedDoorKeys];
+    if (!order.contains(location.deviceKey)) {
+      order.add(location.deviceKey);
+    }
     return copyWith(
       doorLocations: {...doorLocations, location.deviceKey: location},
+      doorOrder: order,
+    );
+  }
+
+  AutoUnlockSettings reorderDoors(List<String> orderedKeys) {
+    final knownKeys = orderedKeys.where(doorLocations.containsKey).toList();
+    return copyWith(
+      doorOrder: [
+        ...knownKeys,
+        ...orderedDoorKeys.where((key) => !knownKeys.contains(key)),
+      ],
     );
   }
 }

@@ -13,6 +13,14 @@ void main() {
     accuracyMeters: 6,
     savedAt: DateTime.utc(2026, 10, 13),
   );
+  final southDoorLocation = DoorLocation(
+    deviceKey: 'wr:DOOR-2',
+    deviceName: '南门',
+    latitude: 25.032,
+    longitude: 121.5654,
+    accuracyMeters: 5,
+    savedAt: DateTime.utc(2026, 10, 13),
+  );
 
   Future<LocalStorageService> storageFor(String userId) async {
     final storage = await LocalStorageService.create();
@@ -54,6 +62,42 @@ void main() {
     );
 
     expect(distance, closeTo(10, 0.2));
+  });
+
+  test('recorded door order is normalized and survives serialization', () {
+    final settings = AutoUnlockSettings(
+      doorLocations: {
+        doorLocation.deviceKey: doorLocation,
+        southDoorLocation.deviceKey: southDoorLocation,
+      },
+      doorOrder: [
+        southDoorLocation.deviceKey,
+        southDoorLocation.deviceKey,
+        'missing-door',
+      ],
+    );
+
+    expect(settings.orderedDoorKeys, [
+      southDoorLocation.deviceKey,
+      doorLocation.deviceKey,
+    ]);
+
+    final restored = AutoUnlockSettings.fromJson(settings.toJson());
+    expect(restored.orderedDoorKeys, [
+      southDoorLocation.deviceKey,
+      doorLocation.deviceKey,
+    ]);
+  });
+
+  test('newly recorded doors are appended to the existing order', () {
+    final settings = AutoUnlockSettings(
+      doorLocations: {doorLocation.deviceKey: doorLocation},
+    ).withDoorLocation(southDoorLocation);
+
+    expect(settings.orderedDoorKeys, [
+      doorLocation.deviceKey,
+      southDoorLocation.deviceKey,
+    ]);
   });
 
   test('auto-unlock preferences are scoped to the signed-in account', () async {

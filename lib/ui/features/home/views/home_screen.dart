@@ -128,6 +128,7 @@ class _HomeScreenState extends State<HomeScreen> {
           onAutoUnlockEnabledChanged: widget.viewModel.setAutoUnlockEnabled,
           onAutoUnlockRadiusChanged: widget.viewModel.setAutoUnlockRadius,
           onAutoUnlockPriorityChanged: widget.viewModel.setAutoUnlockPriority,
+          onAutoUnlockDoorOrderChanged: widget.viewModel.reorderAutoUnlockDoors,
           onLogout: widget.viewModel.logout,
           onLoggedOut: widget.onLoggedOut,
         ),

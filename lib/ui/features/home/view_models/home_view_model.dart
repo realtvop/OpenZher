@@ -471,6 +471,13 @@ class HomeViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> reorderAutoUnlockDoors(List<String> orderedKeys) async {
+    final updated = _autoUnlockSettings.reorderDoors(orderedKeys);
+    await _accessRepository.saveAutoUnlockSettings(updated);
+    _autoUnlockSettings = updated;
+    notifyListeners();
+  }
+
   Future<void> logout() async {
     await _accessRepository.stopBleScan();
     await _authRepository.logout();

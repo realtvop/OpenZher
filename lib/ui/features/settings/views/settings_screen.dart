@@ -13,6 +13,8 @@ class SettingsScreen extends StatefulWidget {
   final Future<void> Function(double radiusMeters)? onAutoUnlockRadiusChanged;
   final Future<void> Function(AutoUnlockPriority priority)?
   onAutoUnlockPriorityChanged;
+  final Future<void> Function(List<String> orderedKeys)?
+  onAutoUnlockDoorOrderChanged;
 
   const SettingsScreen({
     super.key,
@@ -23,6 +25,7 @@ class SettingsScreen extends StatefulWidget {
     this.onAutoUnlockEnabledChanged,
     this.onAutoUnlockRadiusChanged,
     this.onAutoUnlockPriorityChanged,
+    this.onAutoUnlockDoorOrderChanged,
   });
 
   @override
@@ -79,6 +82,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _autoUnlockSettings = _autoUnlockSettings.copyWith(priority: priority);
     });
     await widget.onAutoUnlockPriorityChanged?.call(priority);
+  }
+
+  Future<void> _reorderDoors(int oldIndex, int newIndex) async {
+    final orderedKeys = [..._autoUnlockSettings.orderedDoorKeys];
+    final movedKey = orderedKeys.removeAt(oldIndex);
+    orderedKeys.insert(newIndex, movedKey);
+    setState(() {
+      _autoUnlockSettings = _autoUnlockSettings.reorderDoors(orderedKeys);
+    });
+    await widget.onAutoUnlockDoorOrderChanged?.call(orderedKeys);
   }
 
   String get _nickname {
@@ -244,6 +257,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onRadiusChanged: _setRadiusPreview,
                 onRadiusChangeEnd: _saveRadius,
                 onPriorityChanged: _setPriority,
+                onDoorsReordered: _reorderDoors,
               ),
             ],
             const SizedBox(height: 24),
@@ -275,12 +289,14 @@ class _AutoUnlockControls extends StatelessWidget {
   final ValueChanged<double> onRadiusChanged;
   final ValueChanged<double> onRadiusChangeEnd;
   final ValueChanged<Set<AutoUnlockPriority>> onPriorityChanged;
+  final ReorderCallback onDoorsReordered;
 
   const _AutoUnlockControls({
     required this.settings,
     required this.onRadiusChanged,
     required this.onRadiusChangeEnd,
     required this.onPriorityChanged,
+    required this.onDoorsReordered,
   });
 
   @override
@@ -359,6 +375,88 @@ class _AutoUnlockControls extends StatelessWidget {
               '优先方式失败后，会自动尝试另一种可用方式。',
               style: TextStyle(color: scheme.onSurfaceVariant),
             ),
+            if (settings.orderedDoorLocations.isNotEmpty) ...[
+              const SizedBox(height: 20),
+              Text(
+                '允许门禁列表',
+                style: emphasized.titleSmall.copyWith(color: scheme.onSurface),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '长按卡片并拖动即可调整顺序',
+                style: TextStyle(color: scheme.onSurfaceVariant),
+              ),
+              const SizedBox(height: 10),
+              ReorderableListView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                buildDefaultDragHandles: false,
+                itemCount: settings.orderedDoorLocations.length,
+                onReorderItem: onDoorsReordered,
+                proxyDecorator: (child, _, animation) => AnimatedBuilder(
+                  animation: animation,
+                  builder: (context, child) => Transform.scale(
+                    scale: 1 + (animation.value * 0.02),
+                    child: Material(
+                      elevation: animation.value * 6,
+                      color: Colors.transparent,
+                      borderRadius: BorderRadius.circular(16),
+                      child: child,
+                    ),
+                  ),
+                  child: child,
+                ),
+                itemBuilder: (context, index) {
+                  final location = settings.orderedDoorLocations[index];
+                  return Padding(
+                    key: ValueKey('auto-unlock-door-${location.deviceKey}'),
+                    padding: EdgeInsets.only(
+                      bottom: index == settings.orderedDoorLocations.length - 1
+                          ? 0
+                          : 6,
+                    ),
+                    child: ReorderableDelayedDragStartListener(
+                      index: index,
+                      child: Semantics(
+                        label: location.deviceName,
+                        hint: '长按并拖动以调整顺序',
+                        child: Material(
+                          color: scheme.surfaceContainerHigh,
+                          borderRadius: BorderRadius.circular(16),
+                          clipBehavior: Clip.antiAlias,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 14,
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  M3EIcons.door_sliding_rounded,
+                                  size: 20,
+                                  color: scheme.primary,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Text(
+                                    location.deviceName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: emphasized.bodyLarge.copyWith(
+                                      color: scheme.onSurface,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
           ],
         ),
       ),

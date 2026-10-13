@@ -236,4 +236,70 @@ void main() {
     expect(find.text('user-123'), findsOneWidget);
     expect(find.text('退出登录'), findsOneWidget);
   });
+
+  testWidgets('allowed doors use whole-card long-press reordering', (
+    tester,
+  ) async {
+    final reorderedKeys = <List<String>>[];
+    final now = DateTime.utc(2026, 10, 13);
+    final locations = {
+      'door-north': DoorLocation(
+        deviceKey: 'door-north',
+        deviceName: '北门',
+        latitude: 25,
+        longitude: 121,
+        accuracyMeters: 5,
+        savedAt: now,
+      ),
+      'door-south': DoorLocation(
+        deviceKey: 'door-south',
+        deviceName: '南门',
+        latitude: 25,
+        longitude: 121,
+        accuracyMeters: 5,
+        savedAt: now,
+      ),
+    };
+
+    await tester.pumpWidget(
+      M3EMaterialApp(
+        data: ExpressiveTheme.lightData(),
+        autoTheming: false,
+        dynamicColoring: false,
+        home: SettingsScreen(
+          session: const UserSession(
+            accessToken: 'access-token',
+            refreshToken: 'refresh-token',
+            expires: 2000000000,
+            expiresIn: 3600,
+            userId: 'user-123',
+          ),
+          autoUnlockSettings: AutoUnlockSettings(
+            enabled: true,
+            doorLocations: locations,
+          ),
+          onAutoUnlockDoorOrderChanged: (keys) async {
+            reorderedKeys.add([...keys]);
+          },
+          onLogout: () async {},
+          onLoggedOut: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView), const Offset(0, -500));
+    await tester.pumpAndSettle();
+
+    final reorderable = tester.widget<ReorderableListView>(
+      find.byType(ReorderableListView),
+    );
+    expect(reorderable.buildDefaultDragHandles, isFalse);
+    expect(find.byType(ReorderableDelayedDragStartListener), findsNWidgets(2));
+
+    reorderable.onReorderItem!(0, 1);
+    await tester.pumpAndSettle();
+    expect(reorderedKeys, [
+      ['door-south', 'door-north'],
+    ]);
+  });
 }
