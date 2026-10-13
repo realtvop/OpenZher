@@ -1,0 +1,152 @@
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../models/api_models.dart';
+
+class LocalStorageService {
+  static const String _keyUserUuid = 'user_uuid';
+  static const String _keyUserToken = 'user_token';
+  static const String _keyV1Token = 'user_v1_token';
+  static const String _keyUserMobile = 'user_mobile';
+  static const String _keyUserNickname = 'user_nickname';
+  static const String _keyProjectCode = 'current_project_code';
+  static const String _keyStreetCode = 'current_street_code';
+  static const String _keyCookies = 'http_cookie_jar';
+  static const String _prefixQrCode = 'sp_qrcode_';
+  static const String _prefixFavorites = 'favorite_devices_';
+
+  final SharedPreferences _prefs;
+
+  LocalStorageService(this._prefs);
+
+  static Future<LocalStorageService> create() async {
+    final prefs = await SharedPreferences.getInstance();
+    return LocalStorageService(prefs);
+  }
+
+  /// §1.2 & §3.1 Returns or generates the 32-hex device fingerprint (`user_uuid`).
+  String getOrCreateDeviceUuid() {
+    final existing = _prefs.getString(_keyUserUuid);
+    if (existing != null && existing.isNotEmpty) {
+      return existing;
+    }
+    final rng = Random.secure();
+    final bytes = List<int>.generate(16, (_) => rng.nextInt(256));
+    final generated = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    _prefs.setString(_keyUserUuid, generated);
+    return generated;
+  }
+
+  TokenDataDto? getTokenData() {
+    final raw = _prefs.getString(_keyUserToken);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final map = jsonDecode(raw) as Map<String, dynamic>;
+      return TokenDataDto.fromJson(map);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveTokenData(TokenDataDto token) async {
+    await _prefs.setString(_keyUserToken, jsonEncode(token.toJson()));
+  }
+
+  V1TokenDto? getV1TokenData() {
+    final raw = _prefs.getString(_keyV1Token);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final map = jsonDecode(raw) as Map<String, dynamic>;
+      return V1TokenDto.fromJson(map);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveV1TokenData(V1TokenDto token) async {
+    await _prefs.setString(_keyV1Token, jsonEncode(token.toJson()));
+  }
+
+  String getUserMobile() => _prefs.getString(_keyUserMobile) ?? '';
+
+  Future<void> saveUserMobile(String mobile) async {
+    await _prefs.setString(_keyUserMobile, mobile);
+  }
+
+  String getUserNickname() => _prefs.getString(_keyUserNickname) ?? '';
+
+  Future<void> saveUserNickname(String nickname) async {
+    await _prefs.setString(_keyUserNickname, nickname);
+  }
+
+  String getProjectCode() => _prefs.getString(_keyProjectCode) ?? '';
+
+  Future<void> saveProjectCode(String code) async {
+    await _prefs.setString(_keyProjectCode, code);
+  }
+
+  String getStreetCode() => _prefs.getString(_keyStreetCode) ?? '';
+
+  Future<void> saveStreetCode(String code) async {
+    await _prefs.setString(_keyStreetCode, code);
+  }
+
+  /// §5.8 QR code cache (`sp_qrcode_<projectCode>`).
+  String? getCachedQrCode(String projectCode) {
+    if (projectCode.isEmpty) return null;
+    return _prefs.getString('$_prefixQrCode$projectCode');
+  }
+
+  Future<void> saveCachedQrCode(String projectCode, String qrPayload) async {
+    if (projectCode.isEmpty) return;
+    await _prefs.setString('$_prefixQrCode$projectCode', qrPayload);
+  }
+
+  /// Favorite door device keys per project.
+  Set<String> getFavoriteDeviceKeys(String projectCode) {
+    final key = '$_prefixFavorites${projectCode.isEmpty ? "default" : projectCode}';
+    final list = _prefs.getStringList(key) ?? const <String>[];
+    return list.toSet();
+  }
+
+  Future<void> saveFavoriteDeviceKeys(String projectCode, Set<String> keys) async {
+    final key = '$_prefixFavorites${projectCode.isEmpty ? "default" : projectCode}';
+    await _prefs.setStringList(key, keys.toList());
+  }
+
+  /// §1.3 Cookie persistence per host.
+  Map<String, Map<String, String>> loadCookies() {
+    final raw = _prefs.getString(_keyCookies);
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final result = <String, Map<String, String>>{};
+      for (final entry in decoded.entries) {
+        if (entry.value is Map) {
+          final inner = (entry.value as Map).map(
+            (k, v) => MapEntry(k.toString(), v.toString()),
+          );
+          result[entry.key] = inner;
+        }
+      }
+      return result;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> saveCookies(Map<String, Map<String, String>> cookies) async {
+    await _prefs.setString(_keyCookies, jsonEncode(cookies));
+  }
+
+  /// §2.6 Clear session data on logout while preserving device UUID and favorites.
+  Future<void> clearSession() async {
+    await _prefs.remove(_keyUserToken);
+    await _prefs.remove(_keyV1Token);
+    await _prefs.remove(_keyProjectCode);
+    await _prefs.remove(_keyStreetCode);
+    await _prefs.remove(_keyCookies);
+  }
+}

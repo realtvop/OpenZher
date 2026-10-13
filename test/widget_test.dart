@@ -1,0 +1,149 @@
+import 'package:flutter_app/data/crypto/zhuzher_crypto.dart';
+import 'package:flutter_app/data/repositories/auth_repository.dart';
+import 'package:flutter_app/data/services/api_client.dart';
+import 'package:flutter_app/data/services/device_info_service.dart';
+import 'package:flutter_app/data/services/local_storage_service.dart';
+import 'package:flutter_app/ui/core/theme/expressive_theme.dart';
+import 'package:flutter_app/ui/features/auth/view_models/login_view_model.dart';
+import 'package:flutter_app/ui/features/auth/views/login_screen.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_3_expressive/material_3_expressive.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  group('Clean-room Cryptography & Protocol Verification', () {
+    // Offline synthetic fixtures; the phone is deliberately invalid.
+    const phone = '10000000000';
+    const projectCode = 'TEST0001';
+    const propertyCode = 'TEST_PROPERTY_0001';
+    const doorId = 'testdoor0001';
+
+    test('§2.1 AES-256-CBC mobile encryption matches synthetic vector', () {
+      expect(
+        ZhuzherCrypto.encryptMobile(phone),
+        equals('kNg9dP5gL9SxFY5889WpWw=='),
+      );
+    });
+
+    test('§1.2 Device X-Sign matches synthetic vector', () {
+      expect(
+        ZhuzherCrypto.computeDeviceSign(
+          deviceId: '00000000000000000000000000000001',
+          timestampMs: '1609459200123',
+        ),
+        equals('39BDEB4C634733A74E8CD26F1F3C6CE9'),
+      );
+    });
+
+    test('§5.6 ACS signature matches synthetic getAuthList vector', () {
+      const body =
+          '{"propertyCode":"$propertyCode","projectCode":"$projectCode","userName":"$phone"}';
+      expect(
+        ZhuzherCrypto.computeAcsSign(
+          jsonBody: body,
+          timestampSec: 1609459200,
+        ),
+        equals('2ef8798850827d087872492bf9bbf020'),
+      );
+    });
+
+    test('§5.6 ACS signature matches synthetic saveApiLog vector', () {
+      const body =
+          '{"devId":"","propertyCode":"$propertyCode","projectCode":"$projectCode","logsType":"1","content":"合成测试日志","logsTime":"1609459202000"}';
+      expect(
+        ZhuzherCrypto.computeAcsSign(
+          jsonBody: body,
+          timestampSec: 1609459202,
+        ),
+        equals('c7f5437aa378fb625c6dde80153fb846'),
+      );
+    });
+
+    test('§6.1 BLE device name matching and candidate filtering', () {
+      expect(
+        ZhuzherCrypto.isCandidateBleDevice(advertisedName: 'JS-12345678', rssi: -90),
+        isTrue,
+      );
+      expect(
+        ZhuzherCrypto.isCandidateBleDevice(advertisedName: 'VD-1234', rssi: -90),
+        isFalse,
+      );
+      expect(
+        ZhuzherCrypto.isCandidateBleDevice(advertisedName: 'VD-1234', rssi: -75),
+        isTrue,
+      );
+      expect(
+        ZhuzherCrypto.isMatchBleDevice(
+          advertisedName: 'JSST-BLE-ACS',
+          devId: 'virtual_dev_$projectCode',
+        ),
+        isTrue,
+      );
+
+      final hashHex = ZhuzherCrypto.javaHashCodeHex8(doorId);
+      expect(
+        ZhuzherCrypto.isMatchBleDevice(
+          advertisedName: 'JS-$hashHex',
+          devId: doorId,
+        ),
+        isTrue,
+      );
+    });
+
+    test('§6.4 & §6.5 BLE frame construction and notification parsing', () {
+      final frame = ZhuzherCrypto.buildStandardBleFrame(
+        rawPayload: '$projectCode,,,',
+        seconds: 15,
+        shiftCharacters: true,
+      );
+      expect(frame[0], equals(0x80));
+      expect(frame[1], equals(15));
+      expect(frame[2], equals(0x01));
+      expect(frame[3], equals(11));
+
+      expect(
+        ZhuzherCrypto.parseBleNotification([0xAC, 0x01, 0xC8]).isSuccess,
+        isTrue,
+      );
+      expect(
+        ZhuzherCrypto.parseBleNotification([0xAA, 0x03, 0x01, 0x01, 0xBB]).isSuccess,
+        isTrue,
+      );
+      expect(
+        ZhuzherCrypto.parseBleNotification([0xAA, 0x03, 0x01, 0x02, 0xBB]).isSuccess,
+        isFalse,
+      );
+    });
+  });
+
+  testWidgets('LoginScreen renders Material 3 Expressive login form', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final storage = await LocalStorageService.create();
+    final apiClient = ZhuzherApiClient(
+      storage: storage,
+      deviceInfo: const DeviceInfo(model: 'Test Model', osVersion: '1.0'),
+    );
+    final authRepository = AuthRepository(
+      apiClient: apiClient,
+      storage: storage,
+    );
+    final viewModel = LoginViewModel(authRepository: authRepository);
+
+    await tester.pumpWidget(
+      M3EMaterialApp(
+        data: ExpressiveTheme.lightData(),
+        autoTheming: false,
+        dynamicColoring: false,
+        home: LoginScreen(
+          viewModel: viewModel,
+          onLoginSuccess: (_) {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('开这儿'), findsOneWidget);
+    expect(find.text('获取验证码'), findsOneWidget);
+    expect(find.text('登录'), findsOneWidget);
+  });
+}

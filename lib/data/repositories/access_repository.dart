@@ -1,0 +1,550 @@
+import 'dart:async';
+
+import '../../domain/models/access_device.dart';
+import '../../domain/models/house_info.dart';
+import '../../domain/models/open_result.dart';
+import '../../domain/models/qr_pass.dart';
+import '../models/api_models.dart';
+import '../services/api_client.dart';
+import '../services/ble_door_service.dart';
+import '../services/local_storage_service.dart';
+
+class AccessDashboardSnapshot {
+  final HouseInfo currentHouse;
+  final List<HouseInfo> houses;
+  final List<AccessDevice> devices;
+  final PodConfigDto podConfig;
+  final String userMobile;
+  final String userDisplayName;
+
+  const AccessDashboardSnapshot({
+    required this.currentHouse,
+    required this.houses,
+    required this.devices,
+    required this.podConfig,
+    required this.userMobile,
+    required this.userDisplayName,
+  });
+}
+
+class AccessRepository {
+  final ZhuzherApiClient _apiClient;
+  final LocalStorageService _storage;
+  final BleDoorService _bleService;
+
+  PodConfigDto _lastPodConfig = const PodConfigDto();
+  String _cachedEncryptInfo = '';
+
+  AccessRepository({
+    required ZhuzherApiClient apiClient,
+    required LocalStorageService storage,
+    required BleDoorService bleService,
+  })  : _apiClient = apiClient,
+        _storage = storage,
+        _bleService = bleService;
+
+  Stream<List<DiscoveredBlePeripheral>> get discoveredBleStream =>
+      _bleService.discoveredPeripheralsStream;
+
+  Stream<bool> get isBleScanningStream => _bleService.isScanningStream;
+
+  bool get isBleScanning => _bleService.isScanning;
+
+  List<DiscoveredBlePeripheral> get discoveredBlePeripherals =>
+      _bleService.discoveredPeripherals;
+
+  Future<void> startBleScan({
+    Duration timeout = const Duration(seconds: 6),
+    bool clearPrevious = false,
+  }) {
+    return _bleService.startScan(timeout: timeout, clearPrevious: clearPrevious);
+  }
+
+  Future<void> stopBleScan() => _bleService.stopScan();
+
+  /// Returns cached QR code immediately if available in local storage (§5.8).
+  QrPass? getCachedQrPass(String projectCode) {
+    final cached = _storage.getCachedQrCode(projectCode);
+    if (cached == null || cached.isEmpty) return null;
+    final isYmt = cached.startsWith('zze://');
+    return QrPass(
+      payload: cached,
+      mode: isYmt ? QrPassMode.ymtV1 : QrPassMode.encryptInfoV2,
+      updatedAt: DateTime.now(),
+      isFromCache: true,
+    );
+  }
+
+  /// §5.1 Loads user house, configuration, and deduplicated access devices.
+  Future<AccessDashboardSnapshot> loadDashboard({
+    HouseInfo? selectedHouse,
+  }) async {
+    String streetCode = _storage.getStreetCode();
+    try {
+      final fetchedStreet = await _apiClient.fetchMainStreetCode();
+      if (fetchedStreet != null && fetchedStreet.isNotEmpty) {
+        streetCode = fetchedStreet;
+        await _storage.saveStreetCode(streetCode);
+      }
+    } catch (_) {}
+
+    final userDetail = await _apiClient.fetchUserDetail();
+    if (userDetail.mobile.isNotEmpty) {
+      await _storage.saveUserMobile(userDetail.mobile);
+    }
+    if (userDetail.bestDisplayName.isNotEmpty) {
+      await _storage.saveUserNickname(userDetail.bestDisplayName);
+    }
+    if (userDetail.mainStreetCode.isNotEmpty) {
+      streetCode = userDetail.mainStreetCode;
+      await _storage.saveStreetCode(streetCode);
+    }
+
+    final mainHouse = userDetail.toMainHouse(fallbackStreetCode: streetCode) ??
+        const HouseInfo(
+          houseCode: '',
+          houseName: '默认房屋',
+          buildingCode: '',
+          buildingName: '',
+          projectCode: '',
+          projectName: '当前社区',
+        );
+
+    final projectCode = selectedHouse?.projectCode.isNotEmpty == true
+        ? selectedHouse!.projectCode
+        : mainHouse.projectCode;
+
+    if (projectCode.isNotEmpty) {
+      await _storage.saveProjectCode(projectCode);
+    }
+
+    var houses = <HouseInfo>[mainHouse];
+    if (projectCode.isNotEmpty) {
+      try {
+        final houseDtos = await _apiClient.fetchProjectHouses(projectCode);
+        if (houseDtos.isNotEmpty) {
+          houses = houseDtos.map((h) => h.toDomain(streetCode: streetCode)).toList();
+        }
+      } catch (_) {}
+    }
+
+    final activeHouse = selectedHouse ??
+        houses.firstWhere(
+          (h) => h.houseCode == mainHouse.houseCode,
+          orElse: () => houses.first,
+        );
+
+    // Fetch podConfig, Easygo devices, Yunding devices, and ACS WR devices concurrently
+    final podConfigFuture = _apiClient
+        .fetchPodConfig(projectCode: activeHouse.projectCode)
+        .catchError((_) => const PodConfigDto());
+
+    final easygoFuture = (activeHouse.projectCode.isNotEmpty &&
+            activeHouse.houseCode.isNotEmpty)
+        ? _apiClient
+            .fetchEasygoDevices(
+              buildingCode: activeHouse.buildingCode,
+              houseCode: activeHouse.houseCode,
+              projectCode: activeHouse.projectCode,
+            )
+            .catchError((_) => const <EasygoDeviceDto>[])
+        : Future.value(const <EasygoDeviceDto>[]);
+
+    final yundingFuture = _apiClient
+        .fetchYundingDevices(projectCode: activeHouse.projectCode)
+        .catchError((_) => const <YdDeviceDto>[]);
+
+    final userMobile = userDetail.mobile.isNotEmpty
+        ? userDetail.mobile
+        : _storage.getUserMobile();
+
+    final wrFuture = (activeHouse.projectCode.isNotEmpty &&
+            activeHouse.houseCode.isNotEmpty &&
+            userMobile.isNotEmpty)
+        ? _apiClient
+            .fetchAcsAuthList(
+              propertyCode: activeHouse.houseCode,
+              projectCode: activeHouse.projectCode,
+              userName: userMobile,
+            )
+            .catchError((_) => const <WrDeviceDto>[])
+        : Future.value(const <WrDeviceDto>[]);
+
+    final results = await Future.wait([
+      podConfigFuture,
+      easygoFuture,
+      yundingFuture,
+      wrFuture,
+    ]);
+
+    _lastPodConfig = results[0] as PodConfigDto;
+    final easygoDtos = results[1] as List<EasygoDeviceDto>;
+    final yundingDtos = results[2] as List<YdDeviceDto>;
+    final wrDtos = results[3] as List<WrDeviceDto>;
+
+    final favoriteKeys = _storage.getFavoriteDeviceKeys(activeHouse.projectCode);
+    final deduplicatedMap = <String, AccessDevice>{};
+
+    for (final dto in easygoDtos) {
+      final device = dto.toDomain(
+        currentHouse: activeHouse,
+        isFavorite: false,
+      );
+      if (device.code.isEmpty && device.id.isEmpty) continue;
+      final matchedBle = _bleService.findBestMatchForDevice(device.code);
+      deduplicatedMap.putIfAbsent(
+        device.uniqueKey,
+        () => device.copyWith(
+          isFavorite: favoriteKeys.contains(device.uniqueKey),
+          matchedBlePeripheral: matchedBle,
+        ),
+      );
+    }
+
+    for (final dto in wrDtos) {
+      final device = dto.toDomain(
+        currentHouse: activeHouse,
+        isFavorite: false,
+      );
+      if (device.code.isEmpty) continue;
+      final matchedBle = _bleService.findBestMatchForDevice(device.code);
+      deduplicatedMap.putIfAbsent(
+        device.uniqueKey,
+        () => device.copyWith(
+          isFavorite: favoriteKeys.contains(device.uniqueKey),
+          matchedBlePeripheral: matchedBle,
+        ),
+      );
+    }
+
+    for (final dto in yundingDtos) {
+      final device = dto.toDomain(
+        currentHouse: activeHouse,
+        isFavorite: false,
+      );
+      if (device.code.isEmpty) continue;
+      deduplicatedMap.putIfAbsent(
+        device.uniqueKey,
+        () => device.copyWith(
+          isFavorite: favoriteKeys.contains(device.uniqueKey),
+        ),
+      );
+    }
+
+    return AccessDashboardSnapshot(
+      currentHouse: activeHouse,
+      houses: houses,
+      devices: deduplicatedMap.values.toList(),
+      podConfig: _lastPodConfig,
+      userMobile: userMobile,
+      userDisplayName: userDetail.bestDisplayName,
+    );
+  }
+
+  /// §5.8 Fetches fresh QR pass according to `podConfig.modes` and updates cache.
+  Future<QrPass> refreshQrPass({
+    required HouseInfo house,
+    PodConfigDto? podConfig,
+  }) async {
+    final config = podConfig ?? _lastPodConfig;
+    if (config.usesNewEncryptInfoQr &&
+        house.projectCode.isNotEmpty &&
+        house.houseCode.isNotEmpty) {
+      final openInfo = await _apiClient.fetchGenerateInfo(
+        projectCode: house.projectCode,
+        houseCode: house.houseCode,
+      );
+      final encryptInfo = openInfo.computeEncryptInfo();
+      _cachedEncryptInfo = encryptInfo;
+      await _storage.saveCachedQrCode(house.projectCode, encryptInfo);
+      return QrPass(
+        payload: encryptInfo,
+        mode: QrPassMode.encryptInfoV2,
+        updatedAt: DateTime.now(),
+      );
+    }
+
+    final ymt = await _apiClient.fetchYmtQrCode(projectCode: house.projectCode);
+    final payload = ymt.openDoorCode;
+    if (payload.isNotEmpty && house.projectCode.isNotEmpty) {
+      await _storage.saveCachedQrCode(house.projectCode, payload);
+    }
+    final expiresAt = ymt.passcodeExpireTime > 0
+        ? DateTime.fromMillisecondsSinceEpoch(ymt.passcodeExpireTime * 1000)
+        : DateTime.now().add(const Duration(hours: 1));
+    return QrPass(
+      payload: payload,
+      mode: QrPassMode.ymtV1,
+      expiresAt: expiresAt,
+      updatedAt: DateTime.now(),
+    );
+  }
+
+  /// Toggles favorite status for a device and persists to local storage.
+  Future<Set<String>> toggleFavoriteDevice({
+    required String projectCode,
+    required String uniqueKey,
+  }) async {
+    final favorites = _storage.getFavoriteDeviceKeys(projectCode);
+    if (favorites.contains(uniqueKey)) {
+      favorites.remove(uniqueKey);
+    } else {
+      favorites.add(uniqueKey);
+    }
+    await _storage.saveFavoriteDeviceKeys(projectCode, favorites);
+    return favorites;
+  }
+
+  /// Re-evaluates BLE peripheral matches for a list of devices.
+  List<AccessDevice> attachBleMatches(List<AccessDevice> devices) {
+    return devices.map((device) {
+      if (!device.supportsBluetooth) return device;
+      final match = _bleService.findBestMatchForDevice(device.code);
+      if (match == null) {
+        return device.copyWith(clearBlePeripheral: true);
+      }
+      return device.copyWith(matchedBlePeripheral: match);
+    }).toList();
+  }
+
+  /// §4.2 Opens a door device using the optimal channel (Remote, BLE, or Dual-Channel Race).
+  Future<OpenDoorResult> openDoor({
+    required AccessDevice device,
+    required HouseInfo house,
+    OpenChannel? preferredChannel,
+  }) async {
+    final userMobile = _storage.getUserMobile();
+
+    switch (device.vendor) {
+      case DeviceVendorType.yunding:
+        try {
+          await _apiClient.openYundingRemote(device.code);
+          return const OpenDoorResult(
+            isSuccess: true,
+            channel: OpenChannel.remote,
+            message: '云丁远程开门成功',
+          );
+        } catch (e) {
+          return OpenDoorResult(
+            isSuccess: false,
+            channel: OpenChannel.remote,
+            message: '云丁开门失败：$e',
+            errorCode: 40006,
+          );
+        }
+
+      case DeviceVendorType.easygo:
+        if (preferredChannel == OpenChannel.remote ||
+            (device.supportsRemote && !device.supportsBluetooth)) {
+          return _openEasygoRemote(device);
+        }
+        if (preferredChannel == OpenChannel.bluetooth ||
+            (device.supportsBluetooth && !device.supportsRemote)) {
+          return _openEasygoBle(device: device, house: house, account: userMobile);
+        }
+        if (device.supportsRemote && device.supportsBluetooth) {
+          // §4.2 Dual-channel concurrent race: first success wins; fallback if one fails
+          return _raceChannels(
+            remoteFuture: _openEasygoRemote(device),
+            bleFuture: _openEasygoBle(
+              device: device,
+              house: house,
+              account: userMobile,
+            ),
+          );
+        }
+        return const OpenDoorResult(
+          isSuccess: false,
+          channel: OpenChannel.remote,
+          message: '配置异常，网络蓝牙双通道已关闭',
+          errorCode: 40004,
+        );
+
+      case DeviceVendorType.wanrui:
+        final openType = device.wrOpenType ?? '3';
+        final broadcastAll = openType == '4';
+        if (preferredChannel == OpenChannel.bluetooth ||
+            openType == '1' ||
+            openType == '4') {
+          return _openWanruiBle(
+            device: device,
+            house: house,
+            account: userMobile,
+            broadcastAll: broadcastAll,
+          );
+        }
+        if (preferredChannel == OpenChannel.remote || openType == '2') {
+          return _openWanruiRemote(
+            device: device,
+            house: house,
+            userName: userMobile,
+          );
+        }
+        return _raceChannels(
+          remoteFuture: _openWanruiRemote(
+            device: device,
+            house: house,
+            userName: userMobile,
+          ),
+          bleFuture: _openWanruiBle(
+            device: device,
+            house: house,
+            account: userMobile,
+            broadcastAll: false,
+          ),
+        );
+    }
+  }
+
+  Future<OpenDoorResult> _openEasygoRemote(AccessDevice device) async {
+    try {
+      await _apiClient.openEasygoRemote(device.code);
+      return OpenDoorResult(
+        isSuccess: true,
+        channel: OpenChannel.remote,
+        message: '「${device.name}」远程开门成功',
+      );
+    } catch (e) {
+      return OpenDoorResult(
+        isSuccess: false,
+        channel: OpenChannel.remote,
+        message: '远程开门失败：$e',
+        errorCode: 40005,
+      );
+    }
+  }
+
+  Future<OpenDoorResult> _openEasygoBle({
+    required AccessDevice device,
+    required HouseInfo house,
+    required String account,
+  }) async {
+    try {
+      var encryptInfo = _cachedEncryptInfo;
+      if (encryptInfo.isEmpty &&
+          house.projectCode.isNotEmpty &&
+          house.houseCode.isNotEmpty) {
+        try {
+          final info = await _apiClient.fetchGenerateInfo(
+            projectCode: house.projectCode,
+            houseCode: house.houseCode,
+          );
+          encryptInfo = info.computeEncryptInfo();
+          _cachedEncryptInfo = encryptInfo;
+        } catch (_) {}
+      }
+
+      final msg = await _bleService.openDoorByBle(
+        devId: device.code,
+        projectCode: device.projectCode ?? house.projectCode,
+        buildingCode: device.buildingCode ?? house.buildingCode,
+        propertyCode: device.houseCode ?? house.houseCode,
+        account: account,
+        encryptInfo: encryptInfo,
+      );
+      return OpenDoorResult(
+        isSuccess: true,
+        channel: OpenChannel.bluetooth,
+        message: '「${device.name}」$msg',
+      );
+    } catch (e) {
+      return OpenDoorResult(
+        isSuccess: false,
+        channel: OpenChannel.bluetooth,
+        message: '$e',
+        errorCode: e is BleException ? e.code : 30004,
+      );
+    }
+  }
+
+  Future<OpenDoorResult> _openWanruiRemote({
+    required AccessDevice device,
+    required HouseInfo house,
+    required String userName,
+  }) async {
+    try {
+      await _apiClient.openWanruiRemote(
+        userName: userName,
+        devId: device.code,
+        buildingCode: device.buildingCode ?? house.buildingCode,
+        propertyCode: device.houseCode ?? house.houseCode,
+        projectCode: device.projectCode ?? house.projectCode,
+      );
+      return OpenDoorResult(
+        isSuccess: true,
+        channel: OpenChannel.remote,
+        message: '「${device.name}」万睿远程开门成功',
+      );
+    } catch (e) {
+      return OpenDoorResult(
+        isSuccess: false,
+        channel: OpenChannel.remote,
+        message: '万睿远程开门异常：$e',
+        errorCode: 40003,
+      );
+    }
+  }
+
+  Future<OpenDoorResult> _openWanruiBle({
+    required AccessDevice device,
+    required HouseInfo house,
+    required String account,
+    required bool broadcastAll,
+  }) async {
+    try {
+      final msg = await _bleService.openDoorByBle(
+        devId: device.code,
+        projectCode: device.projectCode ?? house.projectCode,
+        buildingCode: device.buildingCode ?? house.buildingCode,
+        propertyCode: device.houseCode ?? house.houseCode,
+        account: account,
+        devicePwd: device.wrDevPwd,
+        broadcastOpenAll: broadcastAll,
+      );
+      return OpenDoorResult(
+        isSuccess: true,
+        channel: OpenChannel.bluetooth,
+        message: '「${device.name}」$msg',
+      );
+    } catch (e) {
+      return OpenDoorResult(
+        isSuccess: false,
+        channel: OpenChannel.bluetooth,
+        message: '$e',
+        errorCode: e is BleException ? e.code : 30004,
+      );
+    }
+  }
+
+  /// §4.2 Concurrent race between Remote and BLE: first success wins; waits for second if first fails.
+  Future<OpenDoorResult> _raceChannels({
+    required Future<OpenDoorResult> remoteFuture,
+    required Future<OpenDoorResult> bleFuture,
+  }) async {
+    final completer = Completer<OpenDoorResult>();
+    OpenDoorResult? firstFailure;
+
+    void handleResult(OpenDoorResult result) {
+      if (completer.isCompleted) return;
+      if (result.isSuccess) {
+        completer.complete(result);
+      } else if (firstFailure == null) {
+        firstFailure = result;
+      } else {
+        completer.complete(
+          OpenDoorResult(
+            isSuccess: false,
+            channel: OpenChannel.dualRace,
+            message: '${firstFailure!.message}；${result.message}',
+            errorCode: 40007,
+          ),
+        );
+      }
+    }
+
+    unawaited(remoteFuture.then(handleResult));
+    unawaited(bleFuture.then(handleResult));
+
+    return completer.future;
+  }
+}
