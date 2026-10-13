@@ -204,17 +204,22 @@ class DeviceTile extends StatelessWidget {
       return tileContent;
     }
 
+    final surfaceCard = Material(
+      color: scheme.surfaceContainerLow,
+      child: tileContent,
+    );
+
     return Slidable(
       key: ValueKey('slidable-${device.uniqueKey}'),
       groupTag: 'doors',
       startActionPane: hasStartAction
           ? ActionPane(
-              motion: const DrawerMotion(),
-              extentRatio: 0.28,
+              motion: const BehindMotion(),
+              extentRatio: 0.25,
               children: [
-                SlidableAction(
-                  key: ValueKey('swipe-favorite-${device.uniqueKey}'),
-                  onPressed: (_) => onToggleFavorite?.call(),
+                _M3ESlidableAction(
+                  actionKey: ValueKey('swipe-favorite-${device.uniqueKey}'),
+                  onPressed: onToggleFavorite,
                   backgroundColor: device.isFavorite
                       ? scheme.secondaryContainer
                       : scheme.primaryContainer,
@@ -231,16 +236,15 @@ class DeviceTile extends StatelessWidget {
           : null,
       endActionPane: hasEndAction
           ? ActionPane(
-              motion: const DrawerMotion(),
+              motion: const BehindMotion(),
               extentRatio:
-                  0.28 *
-                  ((hasDeleteAction ? 1 : 0) +
-                      (hasLocationToggleAction ? 1 : 0)),
+                  (hasDeleteAction && hasLocationToggleAction) ? 0.48 : 0.25,
               children: [
                 if (hasLocationToggleAction)
-                  SlidableAction(
-                    key: ValueKey('swipe-toggle-location-${device.uniqueKey}'),
-                    onPressed: (_) => onToggleLocationDisabled?.call(),
+                  _M3ESlidableAction(
+                    actionKey:
+                        ValueKey('swipe-toggle-location-${device.uniqueKey}'),
+                    onPressed: onToggleLocationDisabled,
                     backgroundColor: isLocationDisabled
                         ? scheme.primaryContainer
                         : scheme.tertiaryContainer,
@@ -253,9 +257,10 @@ class DeviceTile extends StatelessWidget {
                     label: isLocationDisabled ? '启用定位' : '禁用定位',
                   ),
                 if (hasDeleteAction)
-                  SlidableAction(
-                    key: ValueKey('swipe-delete-location-${device.uniqueKey}'),
-                    onPressed: (_) => onDeleteLocation?.call(),
+                  _M3ESlidableAction(
+                    actionKey:
+                        ValueKey('swipe-delete-location-${device.uniqueKey}'),
+                    onPressed: onDeleteLocation,
                     backgroundColor: scheme.errorContainer,
                     foregroundColor: scheme.onErrorContainer,
                     icon: M3EIcons.location_off_rounded,
@@ -264,7 +269,76 @@ class DeviceTile extends StatelessWidget {
               ],
             )
           : null,
-      child: tileContent,
+      child: surfaceCard,
+    );
+  }
+}
+
+class _M3ESlidableAction extends StatelessWidget {
+  final Key? actionKey;
+  final VoidCallback? onPressed;
+  final Color backgroundColor;
+  final Color foregroundColor;
+  final IconData icon;
+  final String label;
+
+  const _M3ESlidableAction({
+    this.actionKey,
+    required this.onPressed,
+    required this.backgroundColor,
+    required this.foregroundColor,
+    required this.icon,
+    required this.label,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = M3ETheme.of(context);
+    return Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+        child: Material(
+          key: actionKey,
+          color: backgroundColor,
+          borderRadius: BorderRadius.circular(16),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onPressed == null
+                ? null
+                : () {
+                    M3EHaptics.trigger(M3EHapticFeedback.light);
+                    onPressed!();
+                    Slidable.of(context)?.close();
+                  },
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      icon,
+                      size: 22,
+                      color: foregroundColor,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.typography.emphasized.labelSmall.copyWith(
+                        color: foregroundColor,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

@@ -342,6 +342,14 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('设为常用'), findsOneWidget);
+    final actionMaterial = tester.widget<Material>(
+      find.byKey(const ValueKey('swipe-favorite-test-door-fav')),
+    );
+    expect(actionMaterial.borderRadius, equals(BorderRadius.circular(16)));
+    expect(
+      actionMaterial.color,
+      equals(ExpressiveTheme.lightData().colorScheme.primaryContainer),
+    );
     await tester.tap(find.text('设为常用'));
     await tester.pumpAndSettle();
 
