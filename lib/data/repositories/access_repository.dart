@@ -136,24 +136,40 @@ class AccessRepository {
     HouseInfo? selectedHouse,
   }) async {
     String streetCode = _storage.getStreetCode();
-    try {
-      final fetchedStreet = await _apiClient.fetchMainStreetCode();
-      if (fetchedStreet != null && fetchedStreet.isNotEmpty) {
-        streetCode = fetchedStreet;
-        await _storage.saveStreetCode(streetCode);
-      }
-    } catch (_) {}
+    // A signed-in cold start already has the street code from the previous
+    // dashboard refresh. Only spend an extra network round trip when it is
+    // actually missing.
+    if (streetCode.isEmpty) {
+      try {
+        final fetchedStreet = await _apiClient.fetchMainStreetCode();
+        if (fetchedStreet != null && fetchedStreet.isNotEmpty) {
+          streetCode = fetchedStreet;
+          await _storage.saveStreetCode(streetCode);
+        }
+      } catch (_) {}
+    }
 
     final userDetail = await _apiClient.fetchUserDetail();
-    if (userDetail.mobile.isNotEmpty) {
-      await _storage.saveUserMobile(userDetail.mobile);
+    if (userDetail.mobile.isNotEmpty &&
+        userDetail.mobile != _storage.getUserMobile()) {
+      unawaited(
+        _ignorePersistenceFailure(_storage.saveUserMobile(userDetail.mobile)),
+      );
     }
-    if (userDetail.bestDisplayName.isNotEmpty) {
-      await _storage.saveUserNickname(userDetail.bestDisplayName);
+    if (userDetail.bestDisplayName.isNotEmpty &&
+        userDetail.bestDisplayName != _storage.getUserNickname()) {
+      unawaited(
+        _ignorePersistenceFailure(
+          _storage.saveUserNickname(userDetail.bestDisplayName),
+        ),
+      );
     }
     if (userDetail.mainStreetCode.isNotEmpty) {
       streetCode = userDetail.mainStreetCode;
-      await _storage.saveStreetCode(streetCode);
+      if (streetCode != _storage.getStreetCode()) {
+        // The following authenticated requests read this header from storage.
+        await _storage.saveStreetCode(streetCode);
+      }
     }
 
     final mainHouse = userDetail.toMainHouse(fallbackStreetCode: streetCode) ??
@@ -170,73 +186,79 @@ class AccessRepository {
         ? selectedHouse!.projectCode
         : mainHouse.projectCode;
 
-    if (projectCode.isNotEmpty) {
-      await _storage.saveProjectCode(projectCode);
+    if (projectCode.isNotEmpty && projectCode != _storage.getProjectCode()) {
+      unawaited(
+        _ignorePersistenceFailure(_storage.saveProjectCode(projectCode)),
+      );
     }
 
-    var houses = <HouseInfo>[mainHouse];
-    if (projectCode.isNotEmpty) {
-      try {
-        final houseDtos = await _apiClient.fetchProjectHouses(projectCode);
-        if (houseDtos.isNotEmpty) {
-          houses = houseDtos.map((h) => h.toDomain(streetCode: streetCode)).toList();
-        }
-      } catch (_) {}
-    }
+    final requestHouse = selectedHouse ?? mainHouse;
+    final housesFuture = projectCode.isNotEmpty
+        ? _apiClient
+              .fetchProjectHouses(projectCode)
+              .catchError((_) => const <HouseDto>[])
+        : Future.value(const <HouseDto>[]);
 
-    final activeHouse = selectedHouse ??
-        houses.firstWhere(
-          (h) => h.houseCode == mainHouse.houseCode,
-          orElse: () => houses.first,
-        );
-
-    // Fetch podConfig, Easygo devices, Yunding devices, and ACS WR devices concurrently
+    // House metadata and every door source are independent once user detail is
+    // available. Starting them together removes another full network round.
     final podConfigFuture = _apiClient
-        .fetchPodConfig(projectCode: activeHouse.projectCode)
+        .fetchPodConfig(projectCode: requestHouse.projectCode)
         .catchError((_) => const PodConfigDto());
 
-    final easygoFuture = (activeHouse.projectCode.isNotEmpty &&
-            activeHouse.houseCode.isNotEmpty)
+    final easygoFuture = (requestHouse.projectCode.isNotEmpty &&
+            requestHouse.houseCode.isNotEmpty)
         ? _apiClient
             .fetchEasygoDevices(
-              buildingCode: activeHouse.buildingCode,
-              houseCode: activeHouse.houseCode,
-              projectCode: activeHouse.projectCode,
+              buildingCode: requestHouse.buildingCode,
+              houseCode: requestHouse.houseCode,
+              projectCode: requestHouse.projectCode,
             )
             .catchError((_) => const <EasygoDeviceDto>[])
         : Future.value(const <EasygoDeviceDto>[]);
 
     final yundingFuture = _apiClient
-        .fetchYundingDevices(projectCode: activeHouse.projectCode)
+        .fetchYundingDevices(projectCode: requestHouse.projectCode)
         .catchError((_) => const <YdDeviceDto>[]);
 
     final userMobile = userDetail.mobile.isNotEmpty
         ? userDetail.mobile
         : _storage.getUserMobile();
 
-    final wrFuture = (activeHouse.projectCode.isNotEmpty &&
-            activeHouse.houseCode.isNotEmpty &&
+    final wrFuture = (requestHouse.projectCode.isNotEmpty &&
+            requestHouse.houseCode.isNotEmpty &&
             userMobile.isNotEmpty)
         ? _apiClient
             .fetchAcsAuthList(
-              propertyCode: activeHouse.houseCode,
-              projectCode: activeHouse.projectCode,
+              propertyCode: requestHouse.houseCode,
+              projectCode: requestHouse.projectCode,
               userName: userMobile,
             )
             .catchError((_) => const <WrDeviceDto>[])
         : Future.value(const <WrDeviceDto>[]);
 
     final results = await Future.wait([
+      housesFuture,
       podConfigFuture,
       easygoFuture,
       yundingFuture,
       wrFuture,
     ]);
 
-    _lastPodConfig = results[0] as PodConfigDto;
-    final easygoDtos = results[1] as List<EasygoDeviceDto>;
-    final yundingDtos = results[2] as List<YdDeviceDto>;
-    final wrDtos = results[3] as List<WrDeviceDto>;
+    final houseDtos = results[0] as List<HouseDto>;
+    final houses = houseDtos.isEmpty
+        ? <HouseInfo>[mainHouse]
+        : houseDtos.map((h) => h.toDomain(streetCode: streetCode)).toList();
+    final activeHouse =
+        selectedHouse ??
+        houses.firstWhere(
+          (h) => h.houseCode == mainHouse.houseCode,
+          orElse: () => houses.first,
+        );
+
+    _lastPodConfig = results[1] as PodConfigDto;
+    final easygoDtos = results[2] as List<EasygoDeviceDto>;
+    final yundingDtos = results[3] as List<YdDeviceDto>;
+    final wrDtos = results[4] as List<WrDeviceDto>;
 
     final favoriteKeys = _storage.getFavoriteDeviceKeys(activeHouse.projectCode);
     final deduplicatedMap = <String, AccessDevice>{};
@@ -296,20 +318,28 @@ class AccessRepository {
       userDisplayName: userDetail.bestDisplayName,
     );
 
-    try {
-      await _storage.saveAccessMetadata(
-        currentHouse: snapshot.currentHouse,
-        houses: snapshot.houses,
-        devices: snapshot.devices,
-        podConfig: snapshot.podConfig,
-        userMobile: snapshot.userMobile,
-        userDisplayName: snapshot.userDisplayName,
-      );
-    } catch (_) {
-      // A cache write failure must not block freshly loaded access data.
-    }
+    unawaited(
+      _ignorePersistenceFailure(
+        _storage.saveAccessMetadata(
+          currentHouse: snapshot.currentHouse,
+          houses: snapshot.houses,
+          devices: snapshot.devices,
+          podConfig: snapshot.podConfig,
+          userMobile: snapshot.userMobile,
+          userDisplayName: snapshot.userDisplayName,
+        ),
+      ),
+    );
 
     return snapshot;
+  }
+
+  Future<void> _ignorePersistenceFailure(Future<void> operation) async {
+    try {
+      await operation;
+    } catch (_) {
+      // Persistence is best-effort and never delays fresh network data.
+    }
   }
 
   /// §5.8 Fetches fresh QR pass according to `podConfig.modes` and updates cache.

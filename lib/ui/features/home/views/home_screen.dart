@@ -202,13 +202,66 @@ class _HomeScreenState extends State<HomeScreen> {
                         const SizedBox(height: 16),
                       ],
                       if (vm.isLoadingDashboard && allDevices.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 32),
-                          child: Center(
-                            child: M3ELoadingIndicator(
-                              variant: M3ELoadingIndicatorVariant.contained,
-                              size: 56,
-                            ),
+                        M3ECard(
+                          key: const ValueKey('dashboard-sync-placeholder'),
+                          variant: M3ECardVariant.filled,
+                          color: scheme.surfaceContainerLow,
+                          padding: const EdgeInsets.all(20),
+                          child: Row(
+                            children: [
+                              M3EShapeContainer.cookie6Sided(
+                                width: 48,
+                                height: 48,
+                                color: scheme.secondaryContainer,
+                                child: Center(
+                                  child: Icon(
+                                    M3EIcons.cloud_sync_rounded,
+                                    size: 24,
+                                    color: scheme.onSecondaryContainer,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 16),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '正在同步门禁',
+                                      style: emphasized.bodyLarge.copyWith(
+                                        color: scheme.onSurface,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      '数据到达后会自动显示',
+                                      style: theme
+                                          .typography
+                                          .baseline
+                                          .bodyMedium
+                                          .copyWith(
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      else if (allDevices.isEmpty)
+                        M3ECard(
+                          variant: M3ECardVariant.filled,
+                          color: scheme.surfaceContainerLow,
+                          padding: const EdgeInsets.all(20),
+                          child: Text(
+                            vm.errorMessage ?? '暂无可用门禁，下拉即可刷新',
+                            style: theme.typography.baseline.bodyMedium
+                                .copyWith(
+                                  color: vm.errorMessage == null
+                                      ? scheme.onSurfaceVariant
+                                      : scheme.error,
+                                ),
                           ),
                         )
                       else ...[

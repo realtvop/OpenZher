@@ -13,8 +13,12 @@ import 'package:flutter_app/domain/models/auto_unlock_settings.dart';
 import 'package:flutter_app/domain/models/house_info.dart';
 import 'package:flutter_app/domain/models/open_result.dart';
 import 'package:flutter_app/domain/models/qr_pass.dart';
+import 'package:flutter_app/ui/core/theme/expressive_theme.dart';
 import 'package:flutter_app/ui/features/home/view_models/home_view_model.dart';
+import 'package:flutter_app/ui/features/home/views/home_screen.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_3_expressive/material_3_expressive.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -135,6 +139,51 @@ void main() {
       expect(result?.message, contains('自动解锁'));
     },
   );
+
+  testWidgets('uncached launch shows an interactive shell without a spinner', (
+    tester,
+  ) async {
+    final dependencies = await createDependencies();
+    final repository = _PendingAccessRepository(
+      apiClient: dependencies.apiClient,
+      storage: dependencies.storage,
+      snapshot: const AccessDashboardSnapshot(
+        currentHouse: house,
+        houses: [house],
+        devices: [northDoor],
+        podConfig: PodConfigDto(),
+        userMobile: '13800138000',
+        userDisplayName: '测试用户',
+      ),
+    );
+    final viewModel = HomeViewModel(
+      accessRepository: repository,
+      authRepository: dependencies.authRepository,
+      locationProvider: _FakeLocationProvider(const []),
+    );
+    addTearDown(viewModel.dispose);
+
+    await tester.pumpWidget(
+      M3EMaterialApp(
+        data: ExpressiveTheme.lightData(),
+        autoTheming: false,
+        dynamicColoring: false,
+        home: HomeScreen(viewModel: viewModel, onLoggedOut: () {}),
+      ),
+    );
+    await tester.pump();
+
+    expect(
+      find.byKey(const ValueKey('dashboard-sync-placeholder')),
+      findsOneWidget,
+    );
+    expect(find.byType(M3ELoadingIndicator), findsNothing);
+    expect(find.byIcon(M3EIcons.settings_rounded), findsOneWidget);
+
+    repository.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('北门'), findsWidgets);
+  });
 
   test('priority opening falls back to the second supported channel', () async {
     final dependencies = await createDependencies();
@@ -294,6 +343,26 @@ class _FakeAccessRepository extends AccessRepository {
       message: '蓝牙开门成功',
     );
   }
+}
+
+class _PendingAccessRepository extends _FakeAccessRepository {
+  final Completer<AccessDashboardSnapshot> _dashboard = Completer();
+
+  _PendingAccessRepository({
+    required super.apiClient,
+    required super.storage,
+    required super.snapshot,
+  }) : super(settings: const AutoUnlockSettings());
+
+  @override
+  AccessDashboardSnapshot? getCachedDashboard() => null;
+
+  @override
+  Future<AccessDashboardSnapshot> loadDashboard({
+    HouseInfo? selectedHouse,
+  }) => _dashboard.future;
+
+  void complete() => _dashboard.complete(snapshot);
 }
 
 class _PriorityAccessRepository extends AccessRepository {
