@@ -72,6 +72,7 @@ class HomeViewModel extends ChangeNotifier {
   final Map<String, OpenDoorResult> _recentOpenResults = {};
   List<String> _quickDeviceOrder = const [];
   late AutoUnlockSettings _autoUnlockSettings;
+  DeviceLocation? _currentDeviceLocation;
   bool _hasInitialized = false;
 
   StreamSubscription<List<DiscoveredBlePeripheral>>? _blePeripheralsSub;
@@ -103,8 +104,30 @@ class HomeViewModel extends ChangeNotifier {
   String? get openingDeviceKey => _openingDeviceKey;
   String? get errorMessage => _errorMessage;
   AutoUnlockSettings get autoUnlockSettings => _autoUnlockSettings;
+  DeviceLocation? get currentDeviceLocation => _currentDeviceLocation;
+
   bool hasSavedDoorLocation(String deviceKey) =>
       _autoUnlockSettings.doorLocations.containsKey(deviceKey);
+
+  bool isDoorLocationNearby(String deviceKey) {
+    final current = _currentDeviceLocation;
+    if (current == null) return false;
+    final saved = _autoUnlockSettings.doorLocations[deviceKey];
+    if (saved == null) return false;
+    final distance = distanceBetweenCoordinates(
+      latitudeA: current.latitude,
+      longitudeA: current.longitude,
+      latitudeB: saved.latitude,
+      longitudeB: saved.longitude,
+    );
+    return distance <= _autoUnlockSettings.radiusMeters;
+  }
+
+  @visibleForTesting
+  void setCurrentDeviceLocationForTest(DeviceLocation? location) {
+    _currentDeviceLocation = location;
+    notifyListeners();
+  }
   UserSession? get currentSession {
     final session = _authRepository.currentSession;
     if (session == null) return null;
@@ -200,6 +223,7 @@ class HomeViewModel extends ChangeNotifier {
         message: '自动解锁未执行：${lookup.error}',
       );
     }
+    _currentDeviceLocation = lookup.location;
 
     // A fresh cache lets auto-unlock proceed without waiting for a slow or
     // unavailable dashboard refresh. With no cache, wait for the first load.
@@ -231,6 +255,7 @@ class HomeViewModel extends ChangeNotifier {
     List<AccessDevice>? devices,
     HouseInfo? house,
   }) async {
+    _currentDeviceLocation = currentLocation;
     AccessDevice? nearestDevice;
     var nearestDistance = double.infinity;
 
@@ -431,6 +456,7 @@ class HomeViewModel extends ChangeNotifier {
 
     try {
       final current = await _locationProvider.getCurrentLocation();
+      _currentDeviceLocation = current;
       final location = DoorLocation(
         deviceKey: device.uniqueKey,
         deviceName: device.name,
@@ -472,8 +498,28 @@ class HomeViewModel extends ChangeNotifier {
     }
   }
 
-  Future<void> applyDoorLocationCorrection(DoorLocation location) =>
-      _saveDoorLocation(location);
+  Future<void> applyDoorLocationCorrection(DoorLocation location) {
+    _currentDeviceLocation = DeviceLocation(
+      latitude: location.latitude,
+      longitude: location.longitude,
+      accuracyMeters: location.accuracyMeters,
+    );
+    return _saveDoorLocation(location);
+  }
+
+  Future<void> refreshCurrentLocation() async {
+    if (!_autoUnlockSettings.enabled &&
+        _autoUnlockSettings.doorLocations.isEmpty) {
+      return;
+    }
+    try {
+      final location = await _locationProvider.getCurrentLocation();
+      _currentDeviceLocation = location;
+      notifyListeners();
+    } catch (_) {
+      // Ignore location fetch failures gracefully.
+    }
+  }
 
   Future<void> deleteDoorLocation(String deviceKey) async {
     if (!hasSavedDoorLocation(deviceKey)) return;

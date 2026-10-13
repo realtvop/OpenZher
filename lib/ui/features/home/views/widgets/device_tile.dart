@@ -12,8 +12,10 @@ class DeviceTile extends StatelessWidget {
   final VoidCallback? onToggleFavorite;
   final VoidCallback? onDeleteLocation;
   final bool showFavoriteButton;
+  final bool showFavoriteIcon;
   final bool showLocationButton;
   final bool hasSavedLocation;
+  final bool isLocationNearby;
   final bool enableSwipe;
 
   const DeviceTile({
@@ -24,8 +26,10 @@ class DeviceTile extends StatelessWidget {
     this.onDeleteLocation,
     this.recentResult,
     this.showFavoriteButton = true,
+    this.showFavoriteIcon = true,
     this.showLocationButton = true,
     this.hasSavedLocation = false,
+    this.isLocationNearby = false,
     this.enableSwipe = true,
   });
 
@@ -82,7 +86,7 @@ class DeviceTile extends StatelessWidget {
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (device.isFavorite && !showFavoriteButton)
+                    if (device.isFavorite && !showFavoriteButton && showFavoriteIcon)
                       Padding(
                         padding: const EdgeInsets.only(right: 8),
                         child: Icon(
@@ -130,7 +134,9 @@ class DeviceTile extends StatelessWidget {
                       Icon(
                         M3EIcons.location_on_rounded,
                         size: 16,
-                        color: scheme.primary,
+                        color: isLocationNearby
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
                       ),
                   ],
                 ),
@@ -142,12 +148,14 @@ class DeviceTile extends StatelessWidget {
               key: ValueKey('saved-location-${device.uniqueKey}'),
               variant: M3EIconButtonVariant.standard,
               size: M3EIconButtonSize.sm,
-              tooltip: '已保存定位，点击删除',
+              tooltip: isLocationNearby ? '已在门禁附近' : '已保存定位，点击删除',
               haptic: M3EHapticFeedback.light,
               icon: Icon(
                 M3EIcons.location_on_rounded,
                 size: 20,
-                color: scheme.primary,
+                color: isLocationNearby
+                    ? scheme.primary
+                    : scheme.onSurfaceVariant,
               ),
               onPressed: onDeleteLocation,
             ),

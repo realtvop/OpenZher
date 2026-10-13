@@ -223,6 +223,7 @@ class _HomeScreenState extends State<HomeScreen> {
               await Future.wait([
                 vm.triggerBleScan(clearPrevious: true),
                 vm.loadAllData(),
+                vm.refreshCurrentLocation(),
               ]);
             },
             child: SlidableAutoCloseBehavior(
@@ -311,6 +312,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             openingDeviceKey: vm.openingDeviceKey,
                             recentResultFor: vm.recentResultFor,
                             hasSavedLocation: vm.hasSavedDoorLocation,
+                            isLocationNearby: vm.isDoorLocationNearby,
                             onOpen: _handleOpenDoor,
                             onDeleteLocation: _confirmDeleteDoorLocation,
                             onToggleFavorite: vm.toggleFavorite,
@@ -415,6 +417,10 @@ class _HomeScreenState extends State<HomeScreen> {
                                                   ),
                                               showFavoriteButton: false,
                                               showLocationButton: false,
+                                              isLocationNearby: vm
+                                                  .isDoorLocationNearby(
+                                                    device.uniqueKey,
+                                                  ),
                                               onToggleFavorite: () =>
                                                   vm.toggleFavorite(device),
                                             );

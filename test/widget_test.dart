@@ -12,7 +12,6 @@ import 'package:flutter_app/ui/features/auth/views/login_screen.dart';
 import 'package:flutter_app/ui/features/home/views/widgets/device_tile.dart';
 import 'package:flutter_app/ui/features/home/views/widgets/quick_device_list.dart';
 import 'package:flutter_app/ui/features/settings/views/settings_screen.dart';
-import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:material_ui/material_ui.dart';
@@ -430,6 +429,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    expect(find.byIcon(M3EIcons.star_rounded), findsNothing);
     expect(find.text('取消常用'), findsNothing);
 
     // Swipe right to reveal action
@@ -442,4 +442,72 @@ void main() {
 
     expect(toggledDevice?.uniqueKey, equals('quick-door-1'));
   });
+
+  testWidgets(
+    'saved location icon is onSurfaceVariant when far and primary when nearby',
+    (tester) async {
+      const testDoor = AccessDevice(
+        uniqueKey: 'loc-door-1',
+        id: 'loc-1',
+        code: 'loc-1',
+        name: '定位大门',
+        vendor: DeviceVendorType.easygo,
+        supportsBluetooth: true,
+        supportsRemote: true,
+      );
+      final theme = ExpressiveTheme.lightData();
+
+      // 1. Far away (isLocationNearby: false) -> icon color is onSurfaceVariant
+      await tester.pumpWidget(
+        M3EMaterialApp(
+          data: theme,
+          autoTheming: false,
+          dynamicColoring: false,
+          home: Scaffold(
+            body: QuickDeviceList(
+              devices: const [testDoor],
+              openingDeviceKey: null,
+              recentResultFor: (_) => null,
+              hasSavedLocation: (_) => true,
+              isLocationNearby: (_) => false,
+              onOpen: (_) {},
+              onReorder: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final farIconFinder = find.byIcon(M3EIcons.location_on_rounded);
+      expect(farIconFinder, findsOneWidget);
+      final farIcon = tester.widget<Icon>(farIconFinder);
+      expect(farIcon.color, equals(theme.colorScheme.onSurfaceVariant));
+
+      // 2. Nearby (isLocationNearby: true) -> icon color is primary
+      await tester.pumpWidget(
+        M3EMaterialApp(
+          data: theme,
+          autoTheming: false,
+          dynamicColoring: false,
+          home: Scaffold(
+            body: QuickDeviceList(
+              devices: const [testDoor],
+              openingDeviceKey: null,
+              recentResultFor: (_) => null,
+              hasSavedLocation: (_) => true,
+              isLocationNearby: (_) => true,
+              onOpen: (_) {},
+              onReorder: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final nearIconFinder = find.byIcon(M3EIcons.location_on_rounded);
+      expect(nearIconFinder, findsOneWidget);
+      final nearIcon = tester.widget<Icon>(nearIconFinder);
+      expect(nearIcon.color, equals(theme.colorScheme.primary));
+    },
+  );
 }

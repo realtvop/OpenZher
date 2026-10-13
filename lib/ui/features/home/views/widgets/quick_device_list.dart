@@ -11,6 +11,7 @@ class QuickDeviceList extends StatefulWidget {
   final String? openingDeviceKey;
   final OpenDoorResult? Function(String deviceKey) recentResultFor;
   final bool Function(String deviceKey)? hasSavedLocation;
+  final bool Function(String deviceKey)? isLocationNearby;
   final ValueChanged<AccessDevice> onOpen;
   final ValueChanged<AccessDevice>? onDeleteLocation;
   final ValueChanged<AccessDevice>? onToggleFavorite;
@@ -22,6 +23,7 @@ class QuickDeviceList extends StatefulWidget {
     required this.openingDeviceKey,
     required this.recentResultFor,
     this.hasSavedLocation,
+    this.isLocationNearby,
     required this.onOpen,
     this.onDeleteLocation,
     this.onToggleFavorite,
@@ -127,6 +129,8 @@ class _QuickDeviceListState extends State<QuickDeviceList> {
                 recentResult: widget.recentResultFor(device.uniqueKey),
                 hasSavedLocation:
                     widget.hasSavedLocation?.call(device.uniqueKey) ?? false,
+                isLocationNearby:
+                    widget.isLocationNearby?.call(device.uniqueKey) ?? false,
                 onDeleteLocation: widget.onDeleteLocation == null
                     ? null
                     : () => widget.onDeleteLocation!(device),
@@ -134,6 +138,7 @@ class _QuickDeviceListState extends State<QuickDeviceList> {
                     ? null
                     : () => widget.onToggleFavorite!(device),
                 showFavoriteButton: false,
+                showFavoriteIcon: false,
                 showLocationButton: false,
                 enableSwipe: _draggingKey == null,
               );
@@ -167,7 +172,11 @@ class _QuickDeviceListState extends State<QuickDeviceList> {
                         hasSavedLocation: widget.hasSavedLocation
                                 ?.call(device.uniqueKey) ??
                             false,
+                        isLocationNearby: widget.isLocationNearby
+                                ?.call(device.uniqueKey) ??
+                            false,
                         showFavoriteButton: false,
+                        showFavoriteIcon: false,
                         showLocationButton: false,
                         enableSwipe: false,
                       ),

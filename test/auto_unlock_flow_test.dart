@@ -285,6 +285,60 @@ void main() {
       expect(second?.distanceMeters, greaterThan(100));
     },
   );
+
+  test('isDoorLocationNearby returns true only within configured radius', () async {
+    final dependencies = await createDependencies();
+    final repository = _FakeAccessRepository(
+      apiClient: dependencies.apiClient,
+      storage: dependencies.storage,
+      settings: AutoUnlockSettings(
+        enabled: true,
+        radiusMeters: 20,
+        doorLocations: {
+          northDoor.uniqueKey: DoorLocation(
+            deviceKey: northDoor.uniqueKey,
+            deviceName: northDoor.name,
+            latitude: 25.00000,
+            longitude: 121.00000,
+            accuracyMeters: 5,
+            savedAt: DateTime.now(),
+          ),
+        },
+      ),
+      snapshot: const AccessDashboardSnapshot(
+        currentHouse: house,
+        houses: [house],
+        devices: [northDoor],
+        podConfig: PodConfigDto(),
+        userMobile: '13800138000',
+        userDisplayName: '测试用户',
+      ),
+    );
+    final viewModel = HomeViewModel(
+      accessRepository: repository,
+      authRepository: dependencies.authRepository,
+      locationProvider: _FakeLocationProvider(const []),
+    );
+    addTearDown(viewModel.dispose);
+
+    // No current location yet -> false
+    expect(viewModel.isDoorLocationNearby(northDoor.uniqueKey), isFalse);
+
+    // Unsaved device key -> false
+    viewModel.setCurrentDeviceLocationForTest(
+      const DeviceLocation(latitude: 25.00000, longitude: 121.00000, accuracyMeters: 5),
+    );
+    expect(viewModel.isDoorLocationNearby('unsaved-key'), isFalse);
+
+    // Nearby location (distance ~ 0m <= 20m) -> true
+    expect(viewModel.isDoorLocationNearby(northDoor.uniqueKey), isTrue);
+
+    // Far away location (latitude 25.01 is > 1km away) -> false
+    viewModel.setCurrentDeviceLocationForTest(
+      const DeviceLocation(latitude: 25.01000, longitude: 121.00000, accuracyMeters: 5),
+    );
+    expect(viewModel.isDoorLocationNearby(northDoor.uniqueKey), isFalse);
+  });
 }
 
 class _FakeLocationProvider implements LocationProvider {
