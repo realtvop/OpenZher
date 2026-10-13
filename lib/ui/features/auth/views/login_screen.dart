@@ -66,6 +66,13 @@ class _LoginScreenState extends State<LoginScreen> {
     final theme = M3ETheme.of(context);
     final scheme = theme.colorScheme;
     final emphasized = theme.typography.emphasized;
+    final fieldTheme = theme.textFieldTheme;
+    final codeFieldTopInset =
+        M3ETextFieldTheme.lineHeightOf(
+          fieldTheme.resolveFloatingLabelStyle(theme.typeScale),
+        ) /
+        2;
+    final codeFieldHeight = fieldTheme.heightFor(fieldTheme.density);
 
     return Scaffold(
       backgroundColor: scheme.surface,
@@ -74,7 +81,8 @@ class _LoginScreenState extends State<LoginScreen> {
           listenable: widget.viewModel,
           builder: (context, _) {
             final vm = widget.viewModel;
-            return Center(
+            return Align(
+              alignment: Alignment.topCenter,
               child: SingleChildScrollView(
                 padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
                 child: ConstrainedBox(
@@ -119,6 +127,7 @@ class _LoginScreenState extends State<LoginScreen> {
                               keyboardType: TextInputType.phone,
                               textInputAction: TextInputAction.next,
                               showClearButton: true,
+                              errorText: vm.phoneErrorMessage,
                               leading: const Icon(M3EIcons.phone_iphone_rounded),
                               inputFormatters: [
                                 FilteringTextInputFormatter.digitsOnly,
@@ -138,7 +147,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                     variant: M3ETextFieldVariant.outlined,
                                     keyboardType: TextInputType.number,
                                     textInputAction: TextInputAction.done,
-                                    errorText: vm.errorMessage,
+                                    errorText: vm.codeErrorMessage,
                                     leading: const Icon(M3EIcons.pin_rounded),
                                     inputFormatters: [
                                       FilteringTextInputFormatter.digitsOnly,
@@ -149,18 +158,28 @@ class _LoginScreenState extends State<LoginScreen> {
                                   ),
                                 ),
                                 const SizedBox(width: 12),
-                                M3EButton.tonal(
-                                  size: M3EButtonSize.md,
-                                  shape: M3EButtonShape.square,
-                                  enabled: vm.canSendSms,
-                                  onPressed: vm.canSendSms ? _handleSendSms : null,
-                                  child: vm.isSendingSms
-                                      ? const M3ELoadingIndicator(size: 28)
-                                      : Text(
-                                          vm.countdownSeconds > 0
-                                              ? '${vm.countdownSeconds}s'
-                                              : '获取验证码',
-                                        ),
+                                Padding(
+                                  padding: EdgeInsets.only(
+                                    top: codeFieldTopInset,
+                                  ),
+                                  child: SizedBox(
+                                    height: codeFieldHeight,
+                                    child: M3EButton.tonal(
+                                      size: M3EButtonSize.md,
+                                      shape: M3EButtonShape.square,
+                                      enabled: vm.canSendSms,
+                                      onPressed: vm.canSendSms
+                                          ? _handleSendSms
+                                          : null,
+                                      child: vm.isSendingSms
+                                          ? const M3ELoadingIndicator(size: 28)
+                                          : Text(
+                                              vm.countdownSeconds > 0
+                                                  ? '${vm.countdownSeconds}s'
+                                                  : '获取验证码',
+                                            ),
+                                    ),
+                                  ),
                                 ),
                               ],
                             ),

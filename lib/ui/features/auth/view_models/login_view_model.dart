@@ -12,7 +12,8 @@ class LoginViewModel extends ChangeNotifier {
   bool _isSendingSms = false;
   bool _isLoggingIn = false;
   int _countdownSeconds = 0;
-  String? _errorMessage;
+  String? _phoneErrorMessage;
+  String? _codeErrorMessage;
   String? _statusMessage;
   Timer? _countdownTimer;
 
@@ -22,12 +23,17 @@ class LoginViewModel extends ChangeNotifier {
   bool get isLoggingIn => _isLoggingIn;
   int get countdownSeconds => _countdownSeconds;
   bool get canSendSms => !_isSendingSms && _countdownSeconds == 0;
-  String? get errorMessage => _errorMessage;
+  String? get phoneErrorMessage => _phoneErrorMessage;
+  String? get codeErrorMessage => _codeErrorMessage;
+  String? get errorMessage => _phoneErrorMessage ?? _codeErrorMessage;
   String? get statusMessage => _statusMessage;
 
   void clearMessages() {
-    if (_errorMessage != null || _statusMessage != null) {
-      _errorMessage = null;
+    if (_phoneErrorMessage != null ||
+        _codeErrorMessage != null ||
+        _statusMessage != null) {
+      _phoneErrorMessage = null;
+      _codeErrorMessage = null;
       _statusMessage = null;
       notifyListeners();
     }
@@ -36,14 +42,16 @@ class LoginViewModel extends ChangeNotifier {
   Future<bool> sendSmsCode(String rawPhone) async {
     final phone = rawPhone.trim();
     if (!_isValidPhone(phone)) {
-      _errorMessage = '请输入有效的 11 位手机号码';
+      _phoneErrorMessage = '请输入有效的 11 位手机号码';
+      _codeErrorMessage = null;
       _statusMessage = null;
       notifyListeners();
       return false;
     }
 
     _isSendingSms = true;
-    _errorMessage = null;
+    _phoneErrorMessage = null;
+    _codeErrorMessage = null;
     _statusMessage = null;
     notifyListeners();
 
@@ -54,13 +62,13 @@ class LoginViewModel extends ChangeNotifier {
       return true;
     } on ApiException catch (e) {
       if (e.isGraphicCaptchaRequired) {
-        _errorMessage = '触发图形验证码风控 (700)，请稍后重试';
+        _codeErrorMessage = '触发图形验证码风控 (700)，请稍后重试';
       } else {
-        _errorMessage = e.message;
+        _codeErrorMessage = e.message;
       }
       return false;
     } catch (e) {
-      _errorMessage = '发送验证码失败：$e';
+      _codeErrorMessage = '发送验证码失败：$e';
       return false;
     } finally {
       _isSendingSms = false;
@@ -76,18 +84,21 @@ class LoginViewModel extends ChangeNotifier {
     final smsCode = rawSmsCode.trim();
 
     if (!_isValidPhone(phone)) {
-      _errorMessage = '请输入有效的 11 位手机号码';
+      _phoneErrorMessage = '请输入有效的 11 位手机号码';
+      _codeErrorMessage = null;
       notifyListeners();
       return null;
     }
     if (smsCode.length < 4) {
-      _errorMessage = '请输入短信验证码';
+      _phoneErrorMessage = null;
+      _codeErrorMessage = '请输入短信验证码';
       notifyListeners();
       return null;
     }
 
     _isLoggingIn = true;
-    _errorMessage = null;
+    _phoneErrorMessage = null;
+    _codeErrorMessage = null;
     _statusMessage = null;
     notifyListeners();
 
@@ -98,10 +109,10 @@ class LoginViewModel extends ChangeNotifier {
       );
       return session;
     } on ApiException catch (e) {
-      _errorMessage = e.message;
+      _codeErrorMessage = e.message;
       return null;
     } catch (e) {
-      _errorMessage = '登录失败：$e';
+      _codeErrorMessage = '登录失败：$e';
       return null;
     } finally {
       _isLoggingIn = false;

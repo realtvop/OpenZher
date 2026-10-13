@@ -10,6 +10,7 @@ import 'package:flutter_app/ui/features/auth/views/login_screen.dart';
 import 'package:flutter_app/ui/features/settings/views/settings_screen.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -147,6 +148,46 @@ void main() {
     expect(find.text('开这儿'), findsOneWidget);
     expect(find.text('获取验证码'), findsOneWidget);
     expect(find.text('登录'), findsOneWidget);
+
+    // 1. Content is aligned to the top of SafeArea rather than vertically centered.
+    final safeAreaRect = tester.getRect(find.byType(SafeArea));
+    final scrollViewRect = tester.getRect(find.byType(SingleChildScrollView));
+    expect(scrollViewRect.top, equals(safeAreaRect.top));
+
+    // 2. SMS button aligns vertically with the outlined container of the code field.
+    final textFields = find.byType(M3ETextField);
+    final phoneFieldFinder = textFields.at(0);
+    final codeFieldFinder = textFields.at(1);
+    final codeFieldBoxFinder = find
+        .descendant(
+          of: codeFieldFinder,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is CustomPaint &&
+                widget.painter.runtimeType.toString().contains(
+                  'M3ETextFieldContainerPainter',
+                ),
+          ),
+        )
+        .first;
+    final smsButtonFinder = find.ancestor(
+      of: find.text('获取验证码'),
+      matching: find.byType(M3EButton),
+    );
+
+    final codeBoxRect = tester.getRect(codeFieldBoxFinder);
+    final smsButtonRect = tester.getRect(smsButtonFinder);
+    expect(smsButtonRect.top, closeTo(codeBoxRect.top, 0.1));
+    expect(smsButtonRect.bottom, closeTo(codeBoxRect.bottom, 0.1));
+
+    // 3. Submitting without a phone number sets error on phone field, not code field.
+    await tester.tap(smsButtonFinder);
+    await tester.pumpAndSettle();
+
+    final phoneFieldAfterSmsTap = tester.widget<M3ETextField>(phoneFieldFinder);
+    final codeFieldAfterSmsTap = tester.widget<M3ETextField>(codeFieldFinder);
+    expect(phoneFieldAfterSmsTap.errorText, equals('请输入有效的 11 位手机号码'));
+    expect(codeFieldAfterSmsTap.errorText, isNull);
   });
 
   testWidgets('SettingsScreen renders account information and logout action', (
