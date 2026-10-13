@@ -11,13 +11,17 @@ class AuthRepository {
   AuthRepository({
     required ZhuzherApiClient apiClient,
     required LocalStorageService storage,
-  })  : _apiClient = apiClient,
-        _storage = storage;
+  }) : _apiClient = apiClient,
+       _storage = storage;
 
   UserSession? get currentSession => _currentSession;
 
-  /// Restores persisted session and refreshes token if approaching expiry (§3.3).
-  Future<UserSession?> restoreSession() async {
+  /// Restores persisted session state without performing network I/O.
+  ///
+  /// Callers can use a still-valid token immediately during cold start and
+  /// refresh it after the first frame instead of holding the launch screen on
+  /// a network request.
+  UserSession? restoreCachedSession() {
     final savedToken = _storage.getTokenData();
     if (savedToken == null || savedToken.accessToken.isEmpty) {
       _currentSession = null;
@@ -25,24 +29,39 @@ class AuthRepository {
     }
 
     final v1Token = _storage.getV1TokenData();
-    final mobile = _storage.getUserMobile();
-    final nickname = _storage.getUserNickname();
-
-    var session = savedToken.toDomain(
+    _currentSession = savedToken.toDomain(
       v1AccessToken: v1Token?.accessToken,
-      mobile: mobile,
-      nickname: nickname,
+      mobile: _storage.getUserMobile(),
+      nickname: _storage.getUserNickname(),
     );
+    return _currentSession;
+  }
 
-    if (session.shouldRefresh && session.refreshToken.isNotEmpty) {
+  /// Restores persisted session and refreshes token if approaching expiry (§3.3).
+  Future<UserSession?> restoreSession() async {
+    restoreCachedSession();
+    return refreshSessionIfNeeded();
+  }
+
+  /// Refreshes the current session only when it is close to expiry.
+  Future<UserSession?> refreshSessionIfNeeded() async {
+    final session = _currentSession;
+    if (session == null || !session.shouldRefresh) return session;
+
+    if (session.refreshToken.isNotEmpty) {
       try {
-        final refreshed = await _apiClient.refreshAccessToken(session.refreshToken);
-        await _storage.saveTokenData(refreshed);
-        session = refreshed.toDomain(
-          v1AccessToken: v1Token?.accessToken,
-          mobile: mobile,
-          nickname: nickname,
+        final refreshed = await _apiClient.refreshAccessToken(
+          session.refreshToken,
         );
+        await _storage.saveTokenData(refreshed);
+        final v1Token = _storage.getV1TokenData();
+        final refreshedSession = refreshed.toDomain(
+          v1AccessToken: v1Token?.accessToken,
+          mobile: _storage.getUserMobile(),
+          nickname: _storage.getUserNickname(),
+        );
+        _currentSession = refreshedSession;
+        return refreshedSession;
       } catch (_) {
         if (session.isExpired) {
           await _storage.clearSession();
@@ -50,9 +69,12 @@ class AuthRepository {
           return null;
         }
       }
+    } else if (session.isExpired) {
+      await _storage.clearSession();
+      _currentSession = null;
+      return null;
     }
 
-    _currentSession = session;
     return session;
   }
 
