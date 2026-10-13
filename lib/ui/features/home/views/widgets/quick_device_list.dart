@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -5,7 +6,7 @@ import '../../../../../domain/models/access_device.dart';
 import '../../../../../domain/models/open_result.dart';
 import 'device_tile.dart';
 
-class QuickDeviceList extends StatelessWidget {
+class QuickDeviceList extends StatefulWidget {
   final List<AccessDevice> devices;
   final String? openingDeviceKey;
   final OpenDoorResult? Function(String deviceKey) recentResultFor;
@@ -21,13 +22,69 @@ class QuickDeviceList extends StatelessWidget {
     required this.onReorder,
   });
 
-  void _moveDevice(String sourceKey, int targetIndex) {
-    final orderedKeys = devices.map((device) => device.uniqueKey).toList();
-    final oldIndex = orderedKeys.indexOf(sourceKey);
-    if (oldIndex < 0 || oldIndex == targetIndex) return;
-    final movedKey = orderedKeys.removeAt(oldIndex);
-    orderedKeys.insert(targetIndex, movedKey);
-    onReorder(orderedKeys);
+  @override
+  State<QuickDeviceList> createState() => _QuickDeviceListState();
+}
+
+class _QuickDeviceListState extends State<QuickDeviceList> {
+  late List<AccessDevice> _previewDevices;
+  String? _draggingKey;
+
+  @override
+  void initState() {
+    super.initState();
+    _previewDevices = List.of(widget.devices);
+  }
+
+  @override
+  void didUpdateWidget(covariant QuickDeviceList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_draggingKey == null) {
+      _previewDevices = List.of(widget.devices);
+    }
+  }
+
+  void _startDrag(String deviceKey) {
+    setState(() {
+      _draggingKey = deviceKey;
+      _previewDevices = List.of(widget.devices);
+    });
+  }
+
+  void _previewMove(String sourceKey, String targetKey) {
+    final oldIndex = _previewDevices.indexWhere(
+      (device) => device.uniqueKey == sourceKey,
+    );
+    final targetIndex = _previewDevices.indexWhere(
+      (device) => device.uniqueKey == targetKey,
+    );
+    if (oldIndex < 0 || targetIndex < 0 || oldIndex == targetIndex) return;
+
+    setState(() {
+      final movedDevice = _previewDevices.removeAt(oldIndex);
+      _previewDevices.insert(targetIndex, movedDevice);
+    });
+  }
+
+  void _finishDrag(DraggableDetails details) {
+    final orderedKeys = _previewDevices
+        .map((device) => device.uniqueKey)
+        .toList(growable: false);
+    final originalKeys = widget.devices
+        .map((device) => device.uniqueKey)
+        .toList(growable: false);
+    final changed = !listEquals(orderedKeys, originalKeys);
+
+    setState(() {
+      _draggingKey = null;
+      if (!details.wasAccepted) {
+        _previewDevices = List.of(widget.devices);
+      }
+    });
+
+    if (details.wasAccepted && changed) {
+      widget.onReorder(orderedKeys);
+    }
   }
 
   @override
@@ -38,21 +95,22 @@ class QuickDeviceList extends StatelessWidget {
       outerRadius: 20,
       innerRadius: 4,
       gap: 2,
-      itemCount: devices.length,
-      onTap: (index) => onOpen(devices[index]),
+      itemCount: _previewDevices.length,
+      onTap: (index) => widget.onOpen(_previewDevices[index]),
       itemBuilder: (context, index) {
-        final device = devices[index];
+        final device = _previewDevices[index];
         return LayoutBuilder(
           key: ValueKey('quick-device-${device.uniqueKey}'),
           builder: (context, constraints) => DragTarget<String>(
             onWillAcceptWithDetails: (details) =>
                 details.data != device.uniqueKey,
-            onAcceptWithDetails: (details) => _moveDevice(details.data, index),
+            onMove: (details) => _previewMove(details.data, device.uniqueKey),
+            onAcceptWithDetails: (_) {},
             builder: (context, candidates, _) {
               final tile = DeviceTile(
                 device: device,
-                isOpening: openingDeviceKey == device.uniqueKey,
-                recentResult: recentResultFor(device.uniqueKey),
+                isOpening: widget.openingDeviceKey == device.uniqueKey,
+                recentResult: widget.recentResultFor(device.uniqueKey),
                 showFavoriteButton: false,
               );
               final highlightedTile = ColoredBox(
@@ -63,10 +121,12 @@ class QuickDeviceList extends StatelessWidget {
               );
               return Semantics(
                 label: device.name,
-                hint: '长按并拖动到另一张门禁卡片以调整顺序',
+                hint: '长按并拖动以调整顺序，拖动过程中会实时预览',
                 child: LongPressDraggable<String>(
                   data: device.uniqueKey,
-                  maxSimultaneousDrags: devices.length > 1 ? 1 : 0,
+                  maxSimultaneousDrags: _previewDevices.length > 1 ? 1 : 0,
+                  onDragStarted: () => _startDrag(device.uniqueKey),
+                  onDragEnd: _finishDrag,
                   feedback: SizedBox(
                     width: constraints.maxWidth,
                     child: Material(
