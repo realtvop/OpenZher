@@ -102,10 +102,20 @@ class HomeViewModel extends ChangeNotifier {
       notifyListeners();
     });
 
-    // 1. Start BLE scan immediately without waiting for network
+    // 1. Restore access metadata synchronously so doors are immediately usable.
+    final cachedSnapshot = _accessRepository.getCachedDashboard();
+    if (cachedSnapshot != null) {
+      _applyDashboardSnapshot(cachedSnapshot);
+      _qrPass = _accessRepository.getCachedQrPass(
+        cachedSnapshot.currentHouse.projectCode,
+      );
+      notifyListeners();
+    }
+
+    // 2. Start BLE scan immediately without waiting for network.
     unawaited(triggerBleScan(clearPrevious: true));
 
-    // 2. Load dashboard and QR code
+    // 3. Refresh cached metadata and QR code from the server.
     await loadAllData();
   }
 
@@ -125,12 +135,7 @@ class HomeViewModel extends ChangeNotifier {
       final snapshot = await _accessRepository.loadDashboard(
         selectedHouse: selectedHouse ?? _currentHouse,
       );
-      _currentHouse = snapshot.currentHouse;
-      _houses = snapshot.houses;
-      _devices = snapshot.devices;
-      _podConfig = snapshot.podConfig;
-      _userMobile = snapshot.userMobile;
-      _userDisplayName = snapshot.userDisplayName;
+      _applyDashboardSnapshot(snapshot);
 
       // Emit cached QR pass first for instant display (§5.8)
       final cachedQr =
@@ -148,6 +153,15 @@ class HomeViewModel extends ChangeNotifier {
       _isLoadingDashboard = false;
       notifyListeners();
     }
+  }
+
+  void _applyDashboardSnapshot(AccessDashboardSnapshot snapshot) {
+    _currentHouse = snapshot.currentHouse;
+    _houses = snapshot.houses;
+    _devices = snapshot.devices;
+    _podConfig = snapshot.podConfig;
+    _userMobile = snapshot.userMobile;
+    _userDisplayName = snapshot.userDisplayName;
   }
 
   Future<void> refreshQrCode() async {
@@ -237,6 +251,7 @@ class HomeViewModel extends ChangeNotifier {
   Future<void> logout() async {
     await _accessRepository.stopBleScan();
     await _authRepository.logout();
+    _accessRepository.clearCachedState();
   }
 
   @override

@@ -62,6 +62,47 @@ class AccessRepository {
 
   Future<void> stopBleScan() => _bleService.stopScan();
 
+  void clearCachedState() {
+    _lastPodConfig = const PodConfigDto();
+    _cachedEncryptInfo = '';
+  }
+
+  /// Restores the last fresh access-control snapshot without waiting for the
+  /// network, so cached doors can be matched and opened during cold start.
+  AccessDashboardSnapshot? getCachedDashboard() {
+    final cache = _storage.getCachedAccessMetadata();
+    if (cache == null) return null;
+
+    _lastPodConfig = cache.podConfig;
+    if (_lastPodConfig.usesNewEncryptInfoQr) {
+      _cachedEncryptInfo =
+          _storage.getCachedQrCode(cache.currentHouse.projectCode) ?? '';
+    }
+
+    final favoriteKeys = _storage.getFavoriteDeviceKeys(
+      cache.currentHouse.projectCode,
+    );
+    final devices = cache.devices
+        .map((device) {
+          final withFavorite = device.copyWith(
+            isFavorite: favoriteKeys.contains(device.uniqueKey),
+          );
+          if (!withFavorite.supportsBluetooth) return withFavorite;
+          final match = _bleService.findBestMatchForDevice(withFavorite.code);
+          return withFavorite.copyWith(matchedBlePeripheral: match);
+        })
+        .toList(growable: false);
+
+    return AccessDashboardSnapshot(
+      currentHouse: cache.currentHouse,
+      houses: cache.houses,
+      devices: devices,
+      podConfig: cache.podConfig,
+      userMobile: cache.userMobile,
+      userDisplayName: cache.userDisplayName,
+    );
+  }
+
   /// Returns cached QR code immediately if available in local storage (§5.8).
   QrPass? getCachedQrPass(String projectCode) {
     final cached = _storage.getCachedQrCode(projectCode);
@@ -231,7 +272,7 @@ class AccessRepository {
       );
     }
 
-    return AccessDashboardSnapshot(
+    final snapshot = AccessDashboardSnapshot(
       currentHouse: activeHouse,
       houses: houses,
       devices: deduplicatedMap.values.toList(),
@@ -239,6 +280,21 @@ class AccessRepository {
       userMobile: userMobile,
       userDisplayName: userDetail.bestDisplayName,
     );
+
+    try {
+      await _storage.saveAccessMetadata(
+        currentHouse: snapshot.currentHouse,
+        houses: snapshot.houses,
+        devices: snapshot.devices,
+        podConfig: snapshot.podConfig,
+        userMobile: snapshot.userMobile,
+        userDisplayName: snapshot.userDisplayName,
+      );
+    } catch (_) {
+      // A cache write failure must not block freshly loaded access data.
+    }
+
+    return snapshot;
   }
 
   /// §5.8 Fetches fresh QR pass according to `podConfig.modes` and updates cache.

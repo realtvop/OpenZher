@@ -3,6 +3,9 @@ import 'dart:math';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../domain/models/access_device.dart';
+import '../../domain/models/house_info.dart';
+import '../models/access_metadata_cache.dart';
 import '../models/api_models.dart';
 
 class LocalStorageService {
@@ -14,8 +17,11 @@ class LocalStorageService {
   static const String _keyProjectCode = 'current_project_code';
   static const String _keyStreetCode = 'current_street_code';
   static const String _keyCookies = 'http_cookie_jar';
+  static const String _keyAccessMetadata = 'access_metadata_cache_v1';
   static const String _prefixQrCode = 'sp_qrcode_';
   static const String _prefixFavorites = 'favorite_devices_';
+
+  static const Duration accessMetadataMaxAge = Duration(days: 7);
 
   final SharedPreferences _prefs;
 
@@ -116,6 +122,57 @@ class LocalStorageService {
     await _prefs.setStringList(key, keys.toList());
   }
 
+  /// Returns a recent access-control snapshot for the currently signed-in user.
+  AccessMetadataCache? getCachedAccessMetadata({
+    Duration maxAge = accessMetadataMaxAge,
+    DateTime? now,
+  }) {
+    final currentUserId = getTokenData()?.userId ?? '';
+    final raw = _prefs.getString(_keyAccessMetadata);
+    if (currentUserId.isEmpty || raw == null || raw.isEmpty) return null;
+
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      final cache = AccessMetadataCache.fromJson(
+        decoded.map((key, value) => MapEntry(key.toString(), value)),
+      );
+      if (cache.userId != currentUserId) return null;
+
+      final age = (now ?? DateTime.now()).toUtc().difference(cache.cachedAt);
+      if (age > maxAge) return null;
+      return cache;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Saves access metadata after a dashboard refresh.
+  Future<void> saveAccessMetadata({
+    required HouseInfo currentHouse,
+    required List<HouseInfo> houses,
+    required List<AccessDevice> devices,
+    required PodConfigDto podConfig,
+    required String userMobile,
+    required String userDisplayName,
+    DateTime? cachedAt,
+  }) async {
+    final userId = getTokenData()?.userId ?? '';
+    if (userId.isEmpty) return;
+
+    final cache = AccessMetadataCache(
+      userId: userId,
+      cachedAt: (cachedAt ?? DateTime.now()).toUtc(),
+      currentHouse: currentHouse,
+      houses: houses,
+      devices: devices,
+      podConfig: podConfig,
+      userMobile: userMobile,
+      userDisplayName: userDisplayName,
+    );
+    await _prefs.setString(_keyAccessMetadata, jsonEncode(cache.toJson()));
+  }
+
   /// §1.3 Cookie persistence per host.
   Map<String, Map<String, String>> loadCookies() {
     final raw = _prefs.getString(_keyCookies);
@@ -143,10 +200,15 @@ class LocalStorageService {
 
   /// §2.6 Clear session data on logout while preserving device UUID and favorites.
   Future<void> clearSession() async {
+    final projectCode = getProjectCode();
     await _prefs.remove(_keyUserToken);
     await _prefs.remove(_keyV1Token);
     await _prefs.remove(_keyProjectCode);
     await _prefs.remove(_keyStreetCode);
     await _prefs.remove(_keyCookies);
+    await _prefs.remove(_keyAccessMetadata);
+    if (projectCode.isNotEmpty) {
+      await _prefs.remove('$_prefixQrCode$projectCode');
+    }
   }
 }
