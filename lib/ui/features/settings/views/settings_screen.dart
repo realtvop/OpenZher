@@ -304,6 +304,8 @@ class _AutoUnlockControls extends StatelessWidget {
     final theme = M3ETheme.of(context);
     final scheme = theme.colorScheme;
     final emphasized = theme.typography.emphasized;
+    final doorLocations = settings.orderedDoorLocations;
+    final doorKeys = settings.orderedDoorKeys;
     return DecoratedBox(
       decoration: BoxDecoration(
         color: scheme.surfaceContainerLow,
@@ -375,7 +377,7 @@ class _AutoUnlockControls extends StatelessWidget {
               '优先方式失败后，会自动尝试另一种可用方式。',
               style: TextStyle(color: scheme.onSurfaceVariant),
             ),
-            if (settings.orderedDoorLocations.isNotEmpty) ...[
+            if (doorLocations.isNotEmpty) ...[
               const SizedBox(height: 20),
               Text(
                 '允许门禁列表',
@@ -387,77 +389,113 @@ class _AutoUnlockControls extends StatelessWidget {
                 style: TextStyle(color: scheme.onSurfaceVariant),
               ),
               const SizedBox(height: 10),
-              ReorderableListView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                buildDefaultDragHandles: false,
-                itemCount: settings.orderedDoorLocations.length,
-                onReorderItem: onDoorsReordered,
-                proxyDecorator: (child, _, animation) => AnimatedBuilder(
-                  animation: animation,
-                  builder: (context, child) => Transform.scale(
-                    scale: 1 + (animation.value * 0.02),
-                    child: Material(
-                      elevation: animation.value * 6,
-                      color: Colors.transparent,
-                      borderRadius: BorderRadius.circular(16),
-                      child: child,
-                    ),
-                  ),
-                  child: child,
-                ),
-                itemBuilder: (context, index) {
-                  final location = settings.orderedDoorLocations[index];
-                  return Padding(
-                    key: ValueKey('auto-unlock-door-${location.deviceKey}'),
-                    padding: EdgeInsets.only(
-                      bottom: index == settings.orderedDoorLocations.length - 1
-                          ? 0
-                          : 6,
-                    ),
-                    child: ReorderableDelayedDragStartListener(
-                      index: index,
-                      child: Semantics(
-                        label: location.deviceName,
-                        hint: '长按并拖动以调整顺序',
-                        child: Material(
-                          color: scheme.surfaceContainerHigh,
-                          borderRadius: BorderRadius.circular(16),
-                          clipBehavior: Clip.antiAlias,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 14,
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  M3EIcons.door_sliding_rounded,
-                                  size: 20,
-                                  color: scheme.primary,
+              LayoutBuilder(
+                builder: (context, constraints) => Column(
+                  children: [
+                    for (var index = 0; index < doorLocations.length; index++)
+                      Padding(
+                        key: ValueKey(
+                          'auto-unlock-door-${doorLocations[index].deviceKey}',
+                        ),
+                        padding: EdgeInsets.only(
+                          bottom: index == doorLocations.length - 1 ? 0 : 6,
+                        ),
+                        child: DragTarget<String>(
+                          onWillAcceptWithDetails: (details) =>
+                              details.data != doorLocations[index].deviceKey,
+                          onAcceptWithDetails: (details) {
+                            final oldIndex = doorKeys.indexOf(details.data);
+                            if (oldIndex >= 0 && oldIndex != index) {
+                              onDoorsReordered(oldIndex, index);
+                            }
+                          },
+                          builder: (context, candidates, _) {
+                            final location = doorLocations[index];
+                            final isTarget = candidates.isNotEmpty;
+                            return LongPressDraggable<String>(
+                              data: location.deviceKey,
+                              feedback: SizedBox(
+                                width: constraints.maxWidth,
+                                child: _AllowedDoorCard(
+                                  location: location,
+                                  color: scheme.primaryContainer,
+                                  elevation: 8,
                                 ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Text(
-                                    location.deviceName,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: emphasized.bodyLarge.copyWith(
-                                      color: scheme.onSurface,
-                                    ),
-                                  ),
+                              ),
+                              childWhenDragging: Opacity(
+                                opacity: 0.35,
+                                child: _AllowedDoorCard(
+                                  location: location,
+                                  color: scheme.surfaceContainerHigh,
                                 ),
-                              ],
-                            ),
-                          ),
+                              ),
+                              child: _AllowedDoorCard(
+                                location: location,
+                                color: isTarget
+                                    ? scheme.secondaryContainer
+                                    : scheme.surfaceContainerHigh,
+                              ),
+                            );
+                          },
                         ),
                       ),
-                    ),
-                  );
-                },
+                  ],
+                ),
               ),
             ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AllowedDoorCard extends StatelessWidget {
+  final DoorLocation location;
+  final Color color;
+  final double elevation;
+
+  const _AllowedDoorCard({
+    required this.location,
+    required this.color,
+    this.elevation = 0,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = M3ETheme.of(context);
+    final scheme = theme.colorScheme;
+    return Semantics(
+      label: location.deviceName,
+      hint: '长按并拖动到另一张卡片以调整顺序',
+      child: Material(
+        color: color,
+        elevation: elevation,
+        shadowColor: scheme.shadow,
+        borderRadius: BorderRadius.circular(16),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: Row(
+            children: [
+              Icon(
+                M3EIcons.door_sliding_rounded,
+                size: 20,
+                color: scheme.primary,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  location.deviceName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.typography.emphasized.bodyLarge.copyWith(
+                    color: scheme.onSurface,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

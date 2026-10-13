@@ -290,13 +290,17 @@ void main() {
     await tester.drag(find.byType(ListView), const Offset(0, -500));
     await tester.pumpAndSettle();
 
-    final reorderable = tester.widget<ReorderableListView>(
-      find.byType(ReorderableListView),
-    );
-    expect(reorderable.buildDefaultDragHandles, isFalse);
-    expect(find.byType(ReorderableDelayedDragStartListener), findsNWidgets(2));
+    expect(find.byType(ReorderableListView), findsNothing);
+    expect(find.byType(LongPressDraggable<String>), findsNWidgets(2));
 
-    reorderable.onReorderItem!(0, 1);
+    final northCard = find.byKey(const ValueKey('auto-unlock-door-door-north'));
+    final southCard = find.byKey(const ValueKey('auto-unlock-door-door-south'));
+    final gesture = await tester.startGesture(tester.getCenter(northCard));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('北门'), findsNWidgets(2));
+    await gesture.moveTo(tester.getCenter(southCard));
+    await tester.pump(const Duration(milliseconds: 300));
+    await gesture.up();
     await tester.pumpAndSettle();
     expect(reorderedKeys, [
       ['door-south', 'door-north'],
