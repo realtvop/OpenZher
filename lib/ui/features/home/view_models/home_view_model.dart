@@ -9,6 +9,7 @@ import '../../../../domain/models/access_device.dart';
 import '../../../../domain/models/house_info.dart';
 import '../../../../domain/models/open_result.dart';
 import '../../../../domain/models/qr_pass.dart';
+import '../../../../domain/models/user_session.dart';
 
 class HomeViewModel extends ChangeNotifier {
   final AccessRepository _accessRepository;
@@ -20,6 +21,8 @@ class HomeViewModel extends ChangeNotifier {
   List<DiscoveredBlePeripheral> _discoveredBlePeripherals = const [];
   PodConfigDto _podConfig = const PodConfigDto();
   QrPass? _qrPass;
+  String _userMobile = '';
+  String _userDisplayName = '';
 
   bool _isLoadingDashboard = false;
   bool _isRefreshingQr = false;
@@ -54,6 +57,14 @@ class HomeViewModel extends ChangeNotifier {
   String get searchQuery => _searchQuery;
   String? get openingDeviceKey => _openingDeviceKey;
   String? get errorMessage => _errorMessage;
+  UserSession? get currentSession {
+    final session = _authRepository.currentSession;
+    if (session == null) return null;
+    return session.copyWith(
+      mobile: _userMobile.isEmpty ? session.mobile : _userMobile,
+      nickname: _userDisplayName.isEmpty ? session.nickname : _userDisplayName,
+    );
+  }
 
   List<AccessDevice> get favoriteDevices =>
       _devices.where((d) => d.isFavorite).toList();
@@ -118,6 +129,8 @@ class HomeViewModel extends ChangeNotifier {
       _houses = snapshot.houses;
       _devices = snapshot.devices;
       _podConfig = snapshot.podConfig;
+      _userMobile = snapshot.userMobile;
+      _userDisplayName = snapshot.userDisplayName;
 
       // Emit cached QR pass first for instant display (§5.8)
       final cachedQr =

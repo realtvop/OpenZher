@@ -2,6 +2,7 @@ import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../domain/models/access_device.dart';
+import '../../settings/views/settings_screen.dart';
 import '../view_models/home_view_model.dart';
 import 'widgets/ble_scan_banner.dart';
 import 'widgets/device_tile.dart';
@@ -58,29 +59,19 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Future<void> _confirmLogout() async {
-    final confirmed = await M3EDialog.show<bool>(
-      context,
-      dialog: M3EDialog(
-        title: '退出登录',
-        actions: [
-          M3EButton.text(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('取消'),
-          ),
-          M3EButton.tonal(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('退出'),
-          ),
-        ],
+  void _openSettings() {
+    final session = widget.viewModel.currentSession;
+    if (session == null) return;
+
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => SettingsScreen(
+          session: session,
+          onLogout: widget.viewModel.logout,
+          onLoggedOut: widget.onLoggedOut,
+        ),
       ),
     );
-    if (confirmed == true && mounted) {
-      await widget.viewModel.logout();
-      if (mounted) {
-        widget.onLoggedOut();
-      }
-    }
   }
 
   @override
@@ -122,8 +113,10 @@ class _HomeScreenState extends State<HomeScreen> {
               M3EIconButton(
                 variant: M3EIconButtonVariant.standard,
                 size: M3EIconButtonSize.sm,
-                onPressed: _confirmLogout,
-                icon: const Icon(M3EIcons.logout_rounded, size: 20),
+                tooltip: '设置',
+                semanticLabel: '设置',
+                onPressed: _openSettings,
+                icon: const Icon(M3EIcons.settings_rounded, size: 20),
               ),
             ],
           ),

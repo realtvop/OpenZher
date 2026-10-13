@@ -3,9 +3,11 @@ import 'package:flutter_app/data/repositories/auth_repository.dart';
 import 'package:flutter_app/data/services/api_client.dart';
 import 'package:flutter_app/data/services/device_info_service.dart';
 import 'package:flutter_app/data/services/local_storage_service.dart';
+import 'package:flutter_app/domain/models/user_session.dart';
 import 'package:flutter_app/ui/core/theme/expressive_theme.dart';
 import 'package:flutter_app/ui/features/auth/view_models/login_view_model.dart';
 import 'package:flutter_app/ui/features/auth/views/login_screen.dart';
+import 'package:flutter_app/ui/features/settings/views/settings_screen.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -145,5 +147,40 @@ void main() {
     expect(find.text('开这儿'), findsOneWidget);
     expect(find.text('获取验证码'), findsOneWidget);
     expect(find.text('登录'), findsOneWidget);
+  });
+
+  testWidgets('SettingsScreen renders account information and logout action', (
+    tester,
+  ) async {
+    const session = UserSession(
+      accessToken: 'access-token',
+      refreshToken: 'refresh-token',
+      expires: 2000000000,
+      expiresIn: 3600,
+      userId: 'user-123',
+      mobile: '13800138000',
+      nickname: '测试用户',
+    );
+
+    await tester.pumpWidget(
+      M3EMaterialApp(
+        data: ExpressiveTheme.lightData(),
+        autoTheming: false,
+        dynamicColoring: false,
+        home: SettingsScreen(
+          session: session,
+          onLogout: () async {},
+          onLoggedOut: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('设置'), findsOneWidget);
+    expect(find.text('账号信息'), findsOneWidget);
+    expect(find.text('测试用户'), findsOneWidget);
+    expect(find.text('13800138000'), findsOneWidget);
+    expect(find.text('user-123'), findsOneWidget);
+    expect(find.text('退出登录'), findsOneWidget);
   });
 }
