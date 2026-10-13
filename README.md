@@ -25,3 +25,9 @@ flutter build apk --release
 ## 免责声明
 
 本项目为个人开源学习项目，与「住这儿」官方无关。所有账号数据仅保存在本地并直连官方接口，仅供个人合法通行使用。
+
+## 许可协议
+
+Copyright © 2026 realtvop.
+
+本项目自身代码以 [GNU General Public License v3.0 only](LICENSE) 许可。分发本项目或其修改版本时，须依照 GPL-3.0-only 提供对应源码并保留相同许可；项目使用的第三方组件仍分别适用其各自的许可条款。
