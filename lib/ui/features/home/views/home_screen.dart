@@ -156,6 +156,56 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<void> _toggleDoorLocationDisabled(AccessDevice device) async {
+    final isDisabled = widget.viewModel.isDoorLocationDisabled(
+      device.uniqueKey,
+    );
+    if (!isDisabled) {
+      final confirmed = await M3EDialog.show<bool>(
+        context,
+        dialog: M3EDialog(
+          title: '禁用门禁定位？',
+          content: Text(
+            '禁用「${device.name}」的定位后，它不会再自动触发开门，成功手动开门时也不会自动记录位置。已保存的位置会保留。',
+          ),
+          actions: [
+            M3EButton.text(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('取消'),
+            ),
+            M3EButton.tonal(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('禁用定位'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
+
+    try {
+      await widget.viewModel.setDoorLocationDisabled(
+        device.uniqueKey,
+        disabled: !isDisabled,
+      );
+      if (!mounted) return;
+      M3ESnackbar.show(
+        context,
+        message: isDisabled
+            ? '已为「${device.name}」启用定位'
+            : '已为「${device.name}」禁用定位',
+        duration: const Duration(seconds: 2),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      M3ESnackbar.show(
+        context,
+        message: '${isDisabled ? "启用" : "禁用"}门禁定位失败：$error',
+        duration: const Duration(seconds: 2),
+      );
+    }
+  }
+
   void _openSettings() {
     final session = widget.viewModel.currentSession;
     if (session == null) return;
@@ -312,9 +362,12 @@ class _HomeScreenState extends State<HomeScreen> {
                             openingDeviceKey: vm.openingDeviceKey,
                             recentResultFor: vm.recentResultFor,
                             hasSavedLocation: vm.hasSavedDoorLocation,
+                            isLocationDisabled: vm.isDoorLocationDisabled,
                             isLocationNearby: vm.isDoorLocationNearby,
                             onOpen: _handleOpenDoor,
                             onDeleteLocation: _confirmDeleteDoorLocation,
+                            onToggleLocationDisabled:
+                                _toggleDoorLocationDisabled,
                             onToggleFavorite: vm.toggleFavorite,
                             onReorder: vm.reorderQuickDevices,
                           ),
@@ -411,8 +464,16 @@ class _HomeScreenState extends State<HomeScreen> {
                                                   .hasSavedDoorLocation(
                                                     device.uniqueKey,
                                                   ),
+                                              isLocationDisabled: vm
+                                                  .isDoorLocationDisabled(
+                                                    device.uniqueKey,
+                                                  ),
                                               onDeleteLocation: () =>
                                                   _confirmDeleteDoorLocation(
+                                                    device,
+                                                  ),
+                                              onToggleLocationDisabled: () =>
+                                                  _toggleDoorLocationDisabled(
                                                     device,
                                                   ),
                                               showFavoriteButton: false,

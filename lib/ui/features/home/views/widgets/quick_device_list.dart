@@ -11,9 +11,11 @@ class QuickDeviceList extends StatefulWidget {
   final String? openingDeviceKey;
   final OpenDoorResult? Function(String deviceKey) recentResultFor;
   final bool Function(String deviceKey)? hasSavedLocation;
+  final bool Function(String deviceKey)? isLocationDisabled;
   final bool Function(String deviceKey)? isLocationNearby;
   final ValueChanged<AccessDevice> onOpen;
   final ValueChanged<AccessDevice>? onDeleteLocation;
+  final ValueChanged<AccessDevice>? onToggleLocationDisabled;
   final ValueChanged<AccessDevice>? onToggleFavorite;
   final ValueChanged<List<String>> onReorder;
 
@@ -23,9 +25,11 @@ class QuickDeviceList extends StatefulWidget {
     required this.openingDeviceKey,
     required this.recentResultFor,
     this.hasSavedLocation,
+    this.isLocationDisabled,
     this.isLocationNearby,
     required this.onOpen,
     this.onDeleteLocation,
+    this.onToggleLocationDisabled,
     this.onToggleFavorite,
     required this.onReorder,
   });
@@ -129,11 +133,17 @@ class _QuickDeviceListState extends State<QuickDeviceList> {
                 recentResult: widget.recentResultFor(device.uniqueKey),
                 hasSavedLocation:
                     widget.hasSavedLocation?.call(device.uniqueKey) ?? false,
+                isLocationDisabled:
+                    widget.isLocationDisabled?.call(device.uniqueKey) ?? false,
                 isLocationNearby:
                     widget.isLocationNearby?.call(device.uniqueKey) ?? false,
                 onDeleteLocation: widget.onDeleteLocation == null
                     ? null
                     : () => widget.onDeleteLocation!(device),
+                onToggleLocationDisabled:
+                    widget.onToggleLocationDisabled == null
+                    ? null
+                    : () => widget.onToggleLocationDisabled!(device),
                 onToggleFavorite: widget.onToggleFavorite == null
                     ? null
                     : () => widget.onToggleFavorite!(device),
@@ -171,6 +181,9 @@ class _QuickDeviceListState extends State<QuickDeviceList> {
                         recentResult: widget.recentResultFor(device.uniqueKey),
                         hasSavedLocation: widget.hasSavedLocation
                                 ?.call(device.uniqueKey) ??
+                            false,
+                        isLocationDisabled:
+                            widget.isLocationDisabled?.call(device.uniqueKey) ??
                             false,
                         isLocationNearby: widget.isLocationNearby
                                 ?.call(device.uniqueKey) ??

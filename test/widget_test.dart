@@ -395,6 +395,48 @@ void main() {
     expect(deleteLocationCalled, isTrue);
   });
 
+  testWidgets('DeviceTile swipe left can disable location without a saved coordinate', (
+    tester,
+  ) async {
+    const door = AccessDevice(
+      uniqueKey: 'test-door-disabled-loc',
+      id: 'disabled-loc-1',
+      code: 'disabled-loc-1',
+      name: '侧门定位',
+      vendor: DeviceVendorType.easygo,
+      supportsBluetooth: true,
+      supportsRemote: true,
+    );
+    var toggleLocationCalled = false;
+
+    await tester.pumpWidget(
+      M3EMaterialApp(
+        data: ExpressiveTheme.lightData(),
+        autoTheming: false,
+        dynamicColoring: false,
+        home: Scaffold(
+          body: DeviceTile(
+            device: door,
+            isOpening: false,
+            showFavoriteButton: false,
+            showLocationButton: false,
+            onToggleLocationDisabled: () => toggleLocationCalled = true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.drag(find.text('侧门定位'), const Offset(-300, 0));
+    await tester.pumpAndSettle();
+
+    expect(find.text('禁用定位'), findsOneWidget);
+    await tester.tap(find.text('禁用定位'));
+    await tester.pumpAndSettle();
+
+    expect(toggleLocationCalled, isTrue);
+  });
+
   testWidgets('QuickDeviceList supports swipe right to toggle favorite', (
     tester,
   ) async {

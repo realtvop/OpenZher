@@ -36,6 +36,7 @@ void main() {
       radiusMeters: 99,
       priority: AutoUnlockPriority.bluetoothFirst,
       doorLocations: {'wr:DOOR-1': doorLocation},
+      disabledDoorLocationKeys: const {'wr:DOOR-2'},
     );
     final restored = AutoUnlockSettings.fromJson(settings.toJson());
 
@@ -43,7 +44,33 @@ void main() {
     expect(restored.radiusMeters, AutoUnlockSettings.maximumRadiusMeters);
     expect(restored.priority, AutoUnlockPriority.bluetoothFirst);
     expect(restored.doorLocations['wr:DOOR-1']?.deviceName, '北门');
+    expect(restored.disabledDoorLocationKeys, {'wr:DOOR-2'});
   });
+
+  test(
+    'disabling a door location is reversible and preserves its coordinates',
+    () {
+      final settings = AutoUnlockSettings(
+        doorLocations: {'wr:DOOR-1': doorLocation},
+      );
+
+      final disabled = settings.withDoorLocationDisabled(
+        doorLocation.deviceKey,
+        disabled: true,
+      );
+      final enabled = disabled.withDoorLocationDisabled(
+        doorLocation.deviceKey,
+        disabled: false,
+      );
+
+      expect(
+        disabled.disabledDoorLocationKeys,
+        contains(doorLocation.deviceKey),
+      );
+      expect(disabled.doorLocations[doorLocation.deviceKey], doorLocation);
+      expect(enabled.disabledDoorLocationKeys, isEmpty);
+    },
+  );
 
   test('coordinate distance supports meter-scale trigger checks', () {
     final distance = distanceBetweenCoordinates(

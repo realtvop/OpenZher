@@ -109,7 +109,11 @@ class HomeViewModel extends ChangeNotifier {
   bool hasSavedDoorLocation(String deviceKey) =>
       _autoUnlockSettings.doorLocations.containsKey(deviceKey);
 
+  bool isDoorLocationDisabled(String deviceKey) =>
+      _autoUnlockSettings.disabledDoorLocationKeys.contains(deviceKey);
+
   bool isDoorLocationNearby(String deviceKey) {
+    if (isDoorLocationDisabled(deviceKey)) return false;
     final current = _currentDeviceLocation;
     if (current == null) return false;
     final saved = _autoUnlockSettings.doorLocations[deviceKey];
@@ -260,6 +264,7 @@ class HomeViewModel extends ChangeNotifier {
     var nearestDistance = double.infinity;
 
     for (final device in devices ?? _devices) {
+      if (isDoorLocationDisabled(device.uniqueKey)) continue;
       final saved = _autoUnlockSettings.doorLocations[device.uniqueKey];
       if (saved == null) continue;
       final distance = distanceBetweenCoordinates(
@@ -452,10 +457,14 @@ class HomeViewModel extends ChangeNotifier {
   Future<DoorLocationCaptureResult?> captureDoorLocation(
     AccessDevice device,
   ) async {
-    if (!_autoUnlockSettings.enabled) return null;
+    if (!_autoUnlockSettings.enabled ||
+        isDoorLocationDisabled(device.uniqueKey)) {
+      return null;
+    }
 
     try {
       final current = await _locationProvider.getCurrentLocation();
+      if (isDoorLocationDisabled(device.uniqueKey)) return null;
       _currentDeviceLocation = current;
       final location = DoorLocation(
         deviceKey: device.uniqueKey,
@@ -499,6 +508,9 @@ class HomeViewModel extends ChangeNotifier {
   }
 
   Future<void> applyDoorLocationCorrection(DoorLocation location) {
+    if (isDoorLocationDisabled(location.deviceKey)) {
+      return Future.value();
+    }
     _currentDeviceLocation = DeviceLocation(
       latitude: location.latitude,
       longitude: location.longitude,
@@ -529,7 +541,22 @@ class HomeViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setDoorLocationDisabled(
+    String deviceKey, {
+    required bool disabled,
+  }) async {
+    if (isDoorLocationDisabled(deviceKey) == disabled) return;
+    final updated = _autoUnlockSettings.withDoorLocationDisabled(
+      deviceKey,
+      disabled: disabled,
+    );
+    await _accessRepository.saveAutoUnlockSettings(updated);
+    _autoUnlockSettings = updated;
+    notifyListeners();
+  }
+
   Future<void> _saveDoorLocation(DoorLocation location) async {
+    if (isDoorLocationDisabled(location.deviceKey)) return;
     final updated = _autoUnlockSettings.withDoorLocation(location);
     await _accessRepository.saveAutoUnlockSettings(updated);
     _autoUnlockSettings = updated;

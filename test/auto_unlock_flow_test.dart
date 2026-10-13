@@ -286,6 +286,59 @@ void main() {
     },
   );
 
+  test(
+    'disabled door neither auto-opens nor records a location after manual open',
+    () async {
+      final dependencies = await createDependencies();
+      final settings = AutoUnlockSettings(
+        enabled: true,
+        radiusMeters: 20,
+        disabledDoorLocationKeys: {northDoor.uniqueKey},
+        doorLocations: {
+          northDoor.uniqueKey: DoorLocation(
+            deviceKey: northDoor.uniqueKey,
+            deviceName: northDoor.name,
+            latitude: 25,
+            longitude: 121,
+            accuracyMeters: 5,
+            savedAt: DateTime.utc(2026, 10, 13),
+          ),
+        },
+      );
+      final repository = _FakeAccessRepository(
+        apiClient: dependencies.apiClient,
+        storage: dependencies.storage,
+        settings: settings,
+        snapshot: const AccessDashboardSnapshot(
+          currentHouse: house,
+          houses: [house],
+          devices: [northDoor],
+          podConfig: PodConfigDto(),
+          userMobile: '13800138000',
+          userDisplayName: '测试用户',
+        ),
+      );
+      final location = _FakeLocationProvider(const [
+        DeviceLocation(latitude: 25, longitude: 121, accuracyMeters: 4),
+      ]);
+      final viewModel = HomeViewModel(
+        accessRepository: repository,
+        authRepository: dependencies.authRepository,
+        locationProvider: location,
+      );
+      addTearDown(viewModel.dispose);
+
+      final launchResult = await viewModel.initialize();
+      final captureResult = await viewModel.captureDoorLocation(northDoor);
+
+      expect(launchResult, isNull);
+      expect(repository.openedDevice, isNull);
+      expect(captureResult, isNull);
+      expect(location.readCount, 1);
+      expect(viewModel.hasSavedDoorLocation(northDoor.uniqueKey), isTrue);
+    },
+  );
+
   test('isDoorLocationNearby returns true only within configured radius', () async {
     final dependencies = await createDependencies();
     final repository = _FakeAccessRepository(

@@ -11,10 +11,12 @@ class DeviceTile extends StatelessWidget {
   final OpenDoorResult? recentResult;
   final VoidCallback? onToggleFavorite;
   final VoidCallback? onDeleteLocation;
+  final VoidCallback? onToggleLocationDisabled;
   final bool showFavoriteButton;
   final bool showFavoriteIcon;
   final bool showLocationButton;
   final bool hasSavedLocation;
+  final bool isLocationDisabled;
   final bool isLocationNearby;
   final bool enableSwipe;
 
@@ -24,11 +26,13 @@ class DeviceTile extends StatelessWidget {
     required this.isOpening,
     this.onToggleFavorite,
     this.onDeleteLocation,
+    this.onToggleLocationDisabled,
     this.recentResult,
     this.showFavoriteButton = true,
     this.showFavoriteIcon = true,
     this.showLocationButton = true,
     this.hasSavedLocation = false,
+    this.isLocationDisabled = false,
     this.isLocationNearby = false,
     this.enableSwipe = true,
   });
@@ -116,7 +120,9 @@ class DeviceTile extends StatelessWidget {
                     if (device.supportsBluetooth)
                       Padding(
                         padding: EdgeInsets.only(
-                          right: (hasSavedLocation && !showLocationButton)
+                          right:
+                              ((hasSavedLocation || isLocationDisabled) &&
+                                  !showLocationButton)
                               ? 8
                               : 0,
                         ),
@@ -130,11 +136,14 @@ class DeviceTile extends StatelessWidget {
                               : scheme.onSurfaceVariant,
                         ),
                       ),
-                    if (hasSavedLocation && !showLocationButton)
+                    if ((hasSavedLocation || isLocationDisabled) &&
+                        !showLocationButton)
                       Icon(
-                        M3EIcons.location_on_rounded,
+                        isLocationDisabled
+                            ? M3EIcons.location_disabled_rounded
+                            : M3EIcons.location_on_rounded,
                         size: 16,
-                        color: isLocationNearby
+                        color: !isLocationDisabled && isLocationNearby
                             ? scheme.primary
                             : scheme.onSurfaceVariant,
                       ),
@@ -143,21 +152,29 @@ class DeviceTile extends StatelessWidget {
               ],
             ),
           ),
-          if (hasSavedLocation && showLocationButton)
+          if ((hasSavedLocation || isLocationDisabled) && showLocationButton)
             M3EIconButton(
               key: ValueKey('saved-location-${device.uniqueKey}'),
               variant: M3EIconButtonVariant.standard,
               size: M3EIconButtonSize.sm,
-              tooltip: isLocationNearby ? '已在门禁附近' : '已保存定位，点击删除',
+              tooltip: isLocationDisabled
+                  ? '已禁用定位，点击重新启用'
+                  : isLocationNearby
+                  ? '已在门禁附近'
+                  : '已保存定位，点击删除',
               haptic: M3EHapticFeedback.light,
               icon: Icon(
-                M3EIcons.location_on_rounded,
+                isLocationDisabled
+                    ? M3EIcons.location_disabled_rounded
+                    : M3EIcons.location_on_rounded,
                 size: 20,
-                color: isLocationNearby
+                color: !isLocationDisabled && isLocationNearby
                     ? scheme.primary
                     : scheme.onSurfaceVariant,
               ),
-              onPressed: onDeleteLocation,
+              onPressed: isLocationDisabled
+                  ? onToggleLocationDisabled
+                  : onDeleteLocation,
             ),
           if (isOpening) ...[
             const SizedBox(width: 12),
@@ -178,7 +195,9 @@ class DeviceTile extends StatelessWidget {
       return tileContent;
     }
 
-    final hasEndAction = hasSavedLocation && onDeleteLocation != null;
+    final hasDeleteAction = hasSavedLocation && onDeleteLocation != null;
+    final hasLocationToggleAction = onToggleLocationDisabled != null;
+    final hasEndAction = hasDeleteAction || hasLocationToggleAction;
     final hasStartAction = onToggleFavorite != null;
 
     if (!hasStartAction && !hasEndAction) {
@@ -213,16 +232,35 @@ class DeviceTile extends StatelessWidget {
       endActionPane: hasEndAction
           ? ActionPane(
               motion: const DrawerMotion(),
-              extentRatio: 0.28,
+              extentRatio:
+                  0.28 *
+                  ((hasDeleteAction ? 1 : 0) +
+                      (hasLocationToggleAction ? 1 : 0)),
               children: [
-                SlidableAction(
-                  key: ValueKey('swipe-delete-location-${device.uniqueKey}'),
-                  onPressed: (_) => onDeleteLocation?.call(),
-                  backgroundColor: scheme.errorContainer,
-                  foregroundColor: scheme.onErrorContainer,
-                  icon: M3EIcons.location_off_rounded,
-                  label: '删除定位',
-                ),
+                if (hasLocationToggleAction)
+                  SlidableAction(
+                    key: ValueKey('swipe-toggle-location-${device.uniqueKey}'),
+                    onPressed: (_) => onToggleLocationDisabled?.call(),
+                    backgroundColor: isLocationDisabled
+                        ? scheme.primaryContainer
+                        : scheme.tertiaryContainer,
+                    foregroundColor: isLocationDisabled
+                        ? scheme.onPrimaryContainer
+                        : scheme.onTertiaryContainer,
+                    icon: isLocationDisabled
+                        ? M3EIcons.location_on_rounded
+                        : M3EIcons.location_disabled_rounded,
+                    label: isLocationDisabled ? '启用定位' : '禁用定位',
+                  ),
+                if (hasDeleteAction)
+                  SlidableAction(
+                    key: ValueKey('swipe-delete-location-${device.uniqueKey}'),
+                    onPressed: (_) => onDeleteLocation?.call(),
+                    backgroundColor: scheme.errorContainer,
+                    foregroundColor: scheme.onErrorContainer,
+                    icon: M3EIcons.location_off_rounded,
+                    label: '删除定位',
+                  ),
               ],
             )
           : null,

@@ -59,12 +59,14 @@ class AutoUnlockSettings {
   final double radiusMeters;
   final AutoUnlockPriority priority;
   final Map<String, DoorLocation> doorLocations;
+  final Set<String> disabledDoorLocationKeys;
 
   const AutoUnlockSettings({
     this.enabled = false,
     this.radiusMeters = defaultRadiusMeters,
     this.priority = AutoUnlockPriority.remoteFirst,
     this.doorLocations = const {},
+    this.disabledDoorLocationKeys = const {},
   });
 
   factory AutoUnlockSettings.fromJson(Map<String, dynamic> json) {
@@ -91,6 +93,14 @@ class AutoUnlockSettings {
     );
     final radius =
         (json['radiusMeters'] as num?)?.toDouble() ?? defaultRadiusMeters;
+    final disabledDoorLocationKeys = switch (json['disabledDoorLocationKeys']) {
+      final List<dynamic> values =>
+        values
+            .map((value) => value.toString())
+            .where((value) => value.isNotEmpty)
+            .toSet(),
+      _ => <String>{},
+    };
     return AutoUnlockSettings(
       enabled: json['enabled'] == true,
       radiusMeters: radius
@@ -98,6 +108,7 @@ class AutoUnlockSettings {
           .toDouble(),
       priority: priority,
       doorLocations: Map.unmodifiable(locations),
+      disabledDoorLocationKeys: Set.unmodifiable(disabledDoorLocationKeys),
     );
   }
 
@@ -109,6 +120,7 @@ class AutoUnlockSettings {
       for (final entry in doorLocations.entries)
         entry.key: entry.value.toJson(),
     },
+    'disabledDoorLocationKeys': disabledDoorLocationKeys.toList(),
   };
 
   double get correctionThresholdMeters => math.max(30, radiusMeters * 2);
@@ -118,6 +130,7 @@ class AutoUnlockSettings {
     double? radiusMeters,
     AutoUnlockPriority? priority,
     Map<String, DoorLocation>? doorLocations,
+    Set<String>? disabledDoorLocationKeys,
   }) {
     return AutoUnlockSettings(
       enabled: enabled ?? this.enabled,
@@ -126,6 +139,9 @@ class AutoUnlockSettings {
           .toDouble(),
       priority: priority ?? this.priority,
       doorLocations: Map.unmodifiable(doorLocations ?? this.doorLocations),
+      disabledDoorLocationKeys: Set.unmodifiable(
+        disabledDoorLocationKeys ?? this.disabledDoorLocationKeys,
+      ),
     );
   }
 
@@ -139,6 +155,19 @@ class AutoUnlockSettings {
     final updatedLocations = Map<String, DoorLocation>.of(doorLocations)
       ..remove(deviceKey);
     return copyWith(doorLocations: updatedLocations);
+  }
+
+  AutoUnlockSettings withDoorLocationDisabled(
+    String deviceKey, {
+    required bool disabled,
+  }) {
+    final updatedKeys = Set<String>.of(disabledDoorLocationKeys);
+    if (disabled) {
+      updatedKeys.add(deviceKey);
+    } else {
+      updatedKeys.remove(deviceKey);
+    }
+    return copyWith(disabledDoorLocationKeys: updatedKeys);
   }
 }
 
