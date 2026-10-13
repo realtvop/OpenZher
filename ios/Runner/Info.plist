@@ -12,6 +12,8 @@
 	<string>用于扫描并连接附近的小区蓝牙门禁以快速开门</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
 	<string>用于连接附近的小区蓝牙门禁以快速开门</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>用于记录门禁位置，并在启动 App 时判断是否自动开门</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

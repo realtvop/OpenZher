@@ -5,15 +5,53 @@ import 'package:flutter/foundation.dart';
 import '../../../../data/models/api_models.dart';
 import '../../../../data/repositories/access_repository.dart';
 import '../../../../data/repositories/auth_repository.dart';
+import '../../../../data/services/location_service.dart';
 import '../../../../domain/models/access_device.dart';
+import '../../../../domain/models/auto_unlock_settings.dart';
 import '../../../../domain/models/house_info.dart';
 import '../../../../domain/models/open_result.dart';
 import '../../../../domain/models/qr_pass.dart';
 import '../../../../domain/models/user_session.dart';
 
+class AutoUnlockLaunchResult {
+  final bool isSuccess;
+  final String message;
+
+  const AutoUnlockLaunchResult({
+    required this.isSuccess,
+    required this.message,
+  });
+}
+
+enum DoorLocationCaptureStatus { saved, correctionSuggested, failed }
+
+class DoorLocationCaptureResult {
+  final DoorLocationCaptureStatus status;
+  final DoorLocation? location;
+  final double? distanceMeters;
+  final String message;
+
+  const DoorLocationCaptureResult({
+    required this.status,
+    required this.message,
+    this.location,
+    this.distanceMeters,
+  });
+}
+
+class _LocationLookup {
+  final DeviceLocation? location;
+  final String? error;
+
+  const _LocationLookup.location(this.location) : error = null;
+
+  const _LocationLookup.error(this.error) : location = null;
+}
+
 class HomeViewModel extends ChangeNotifier {
   final AccessRepository _accessRepository;
   final AuthRepository _authRepository;
+  final LocationProvider _locationProvider;
 
   HouseInfo? _currentHouse;
   List<HouseInfo> _houses = const [];
@@ -32,6 +70,8 @@ class HomeViewModel extends ChangeNotifier {
   String? _openingDeviceKey;
   String? _errorMessage;
   final Map<String, OpenDoorResult> _recentOpenResults = {};
+  late AutoUnlockSettings _autoUnlockSettings;
+  bool _hasInitialized = false;
 
   StreamSubscription<List<DiscoveredBlePeripheral>>? _blePeripheralsSub;
   StreamSubscription<bool>? _bleScanningSub;
@@ -39,8 +79,12 @@ class HomeViewModel extends ChangeNotifier {
   HomeViewModel({
     required AccessRepository accessRepository,
     required AuthRepository authRepository,
+    required LocationProvider locationProvider,
   })  : _accessRepository = accessRepository,
-        _authRepository = authRepository;
+        _authRepository = authRepository,
+        _locationProvider = locationProvider {
+    _autoUnlockSettings = _accessRepository.getAutoUnlockSettings();
+  }
 
   HouseInfo? get currentHouse => _currentHouse;
   List<HouseInfo> get houses => _houses;
@@ -57,6 +101,7 @@ class HomeViewModel extends ChangeNotifier {
   String get searchQuery => _searchQuery;
   String? get openingDeviceKey => _openingDeviceKey;
   String? get errorMessage => _errorMessage;
+  AutoUnlockSettings get autoUnlockSettings => _autoUnlockSettings;
   UserSession? get currentSession {
     final session = _authRepository.currentSession;
     if (session == null) return null;
@@ -86,7 +131,10 @@ class HomeViewModel extends ChangeNotifier {
       _recentOpenResults[uniqueKey];
 
   /// Immediately starts BLE scan and loads QR code + devices upon entering Home.
-  Future<void> initialize() async {
+  Future<AutoUnlockLaunchResult?> initialize() async {
+    if (_hasInitialized) return null;
+    _hasInitialized = true;
+
     _blePeripheralsSub ??=
         _accessRepository.discoveredBleStream.listen((peripherals) {
       _discoveredBlePeripherals = peripherals;
@@ -112,11 +160,98 @@ class HomeViewModel extends ChangeNotifier {
       notifyListeners();
     }
 
+    final launchLocationFuture = _autoUnlockSettings.enabled
+        ? _readLaunchLocation()
+        : null;
+
     // 2. Start BLE scan immediately without waiting for network.
     unawaited(triggerBleScan(clearPrevious: true));
 
-    // 3. Refresh cached metadata and QR code from the server.
-    await loadAllData();
+    // 3. Refresh cached metadata while location is resolved in parallel.
+    final dashboardFuture = loadAllData();
+    if (launchLocationFuture == null) {
+      await dashboardFuture;
+      return null;
+    }
+    final lookup = await launchLocationFuture;
+    if (lookup.error != null) {
+      await dashboardFuture;
+      return AutoUnlockLaunchResult(
+        isSuccess: false,
+        message: '自动解锁未执行：${lookup.error}',
+      );
+    }
+
+    // A fresh cache lets auto-unlock proceed without waiting for a slow or
+    // unavailable dashboard refresh. With no cache, wait for the first load.
+    if (cachedSnapshot != null) {
+      final result = await _attemptAutoUnlock(
+        lookup.location!,
+        devices: cachedSnapshot.devices,
+        house: cachedSnapshot.currentHouse,
+      );
+      await dashboardFuture;
+      return result;
+    }
+    await dashboardFuture;
+    return _attemptAutoUnlock(lookup.location!);
+  }
+
+  Future<_LocationLookup> _readLaunchLocation() async {
+    try {
+      return _LocationLookup.location(
+        await _locationProvider.getCurrentLocation(),
+      );
+    } catch (error) {
+      return _LocationLookup.error(error.toString());
+    }
+  }
+
+  Future<AutoUnlockLaunchResult?> _attemptAutoUnlock(
+    DeviceLocation currentLocation, {
+    List<AccessDevice>? devices,
+    HouseInfo? house,
+  }) async {
+    AccessDevice? nearestDevice;
+    var nearestDistance = double.infinity;
+
+    for (final device in devices ?? _devices) {
+      final saved = _autoUnlockSettings.doorLocations[device.uniqueKey];
+      if (saved == null) continue;
+      final distance = distanceBetweenCoordinates(
+        latitudeA: currentLocation.latitude,
+        longitudeA: currentLocation.longitude,
+        latitudeB: saved.latitude,
+        longitudeB: saved.longitude,
+      );
+      if (distance <= _autoUnlockSettings.radiusMeters &&
+          distance < nearestDistance) {
+        nearestDevice = device;
+        nearestDistance = distance;
+      }
+    }
+
+    if (nearestDevice == null) return null;
+    final openingHouse = house ?? _houseForOpening();
+    _openingDeviceKey = nearestDevice.uniqueKey;
+    _recentOpenResults.remove(nearestDevice.uniqueKey);
+    notifyListeners();
+
+    try {
+      final result = await _accessRepository.openDoorWithPriority(
+        device: nearestDevice,
+        house: openingHouse,
+        priority: _autoUnlockSettings.priority,
+      );
+      _recentOpenResults[nearestDevice.uniqueKey] = result;
+      return AutoUnlockLaunchResult(
+        isSuccess: result.isSuccess,
+        message: '自动解锁：${result.message} · ${result.channelLabel}',
+      );
+    } finally {
+      _openingDeviceKey = null;
+      notifyListeners();
+    }
   }
 
   Future<void> triggerBleScan({bool clearPrevious = false}) async {
@@ -220,15 +355,7 @@ class HomeViewModel extends ChangeNotifier {
     AccessDevice device, {
     OpenChannel? preferredChannel,
   }) async {
-    final house = _currentHouse ??
-        const HouseInfo(
-          houseCode: '',
-          houseName: '',
-          buildingCode: '',
-          buildingName: '',
-          projectCode: '',
-          projectName: '',
-        );
+    final house = _houseForOpening();
 
     _openingDeviceKey = device.uniqueKey;
     _recentOpenResults.remove(device.uniqueKey);
@@ -246,6 +373,102 @@ class HomeViewModel extends ChangeNotifier {
       _openingDeviceKey = null;
       notifyListeners();
     }
+  }
+
+  HouseInfo _houseForOpening() =>
+      _currentHouse ??
+      const HouseInfo(
+        houseCode: '',
+        houseName: '',
+        buildingCode: '',
+        buildingName: '',
+        projectCode: '',
+        projectName: '',
+      );
+
+  Future<DoorLocationCaptureResult?> captureDoorLocation(
+    AccessDevice device,
+  ) async {
+    if (!_autoUnlockSettings.enabled) return null;
+
+    try {
+      final current = await _locationProvider.getCurrentLocation();
+      final location = DoorLocation(
+        deviceKey: device.uniqueKey,
+        deviceName: device.name,
+        latitude: current.latitude,
+        longitude: current.longitude,
+        accuracyMeters: current.accuracyMeters,
+        savedAt: DateTime.now().toUtc(),
+      );
+      final previous = _autoUnlockSettings.doorLocations[device.uniqueKey];
+      if (previous == null) {
+        await _saveDoorLocation(location);
+        return DoorLocationCaptureResult(
+          status: DoorLocationCaptureStatus.saved,
+          location: location,
+          message: '已记录「${device.name}」的门禁位置',
+        );
+      }
+
+      final distance = distanceBetweenCoordinates(
+        latitudeA: previous.latitude,
+        longitudeA: previous.longitude,
+        latitudeB: location.latitude,
+        longitudeB: location.longitude,
+      );
+      if (distance > _autoUnlockSettings.correctionThresholdMeters) {
+        return DoorLocationCaptureResult(
+          status: DoorLocationCaptureStatus.correctionSuggested,
+          location: location,
+          distanceMeters: distance,
+          message: '当前开门位置与已保存位置相差约 ${distance.round()} 米',
+        );
+      }
+      return null;
+    } catch (error) {
+      return DoorLocationCaptureResult(
+        status: DoorLocationCaptureStatus.failed,
+        message: '门禁位置记录失败：$error',
+      );
+    }
+  }
+
+  Future<void> applyDoorLocationCorrection(DoorLocation location) =>
+      _saveDoorLocation(location);
+
+  Future<void> _saveDoorLocation(DoorLocation location) async {
+    final updated = _autoUnlockSettings.withDoorLocation(location);
+    await _accessRepository.saveAutoUnlockSettings(updated);
+    _autoUnlockSettings = updated;
+    notifyListeners();
+  }
+
+  Future<String?> setAutoUnlockEnabled(bool enabled) async {
+    try {
+      if (enabled) await _locationProvider.ensurePermission();
+      final updated = _autoUnlockSettings.copyWith(enabled: enabled);
+      await _accessRepository.saveAutoUnlockSettings(updated);
+      _autoUnlockSettings = updated;
+      notifyListeners();
+      return null;
+    } catch (error) {
+      return error.toString();
+    }
+  }
+
+  Future<void> setAutoUnlockRadius(double radiusMeters) async {
+    final updated = _autoUnlockSettings.copyWith(radiusMeters: radiusMeters);
+    await _accessRepository.saveAutoUnlockSettings(updated);
+    _autoUnlockSettings = updated;
+    notifyListeners();
+  }
+
+  Future<void> setAutoUnlockPriority(AutoUnlockPriority priority) async {
+    final updated = _autoUnlockSettings.copyWith(priority: priority);
+    await _accessRepository.saveAutoUnlockSettings(updated);
+    _autoUnlockSettings = updated;
+    notifyListeners();
   }
 
   Future<void> logout() async {

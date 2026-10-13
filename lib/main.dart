@@ -7,6 +7,7 @@ import 'data/services/api_client.dart';
 import 'data/services/ble_door_service.dart';
 import 'data/services/device_info_service.dart';
 import 'data/services/local_storage_service.dart';
+import 'data/services/location_service.dart';
 import 'domain/models/user_session.dart';
 import 'ui/core/theme/expressive_theme.dart';
 import 'ui/features/auth/view_models/login_view_model.dart';
@@ -84,6 +85,7 @@ class _ZhuzherAppState extends State<ZhuzherApp> {
       _homeViewModel = HomeViewModel(
         accessRepository: widget.accessRepository,
         authRepository: widget.authRepository,
+        locationProvider: GeolocatorLocationService(),
       );
     }
   }

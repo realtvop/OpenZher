@@ -32,7 +32,22 @@ class _HomeScreenState extends State<HomeScreen> {
       text: widget.viewModel.searchQuery,
     );
     _searchController.addListener(_handleSearchChanged);
-    widget.viewModel.initialize();
+    _initialize();
+  }
+
+  Future<void> _initialize() async {
+    final autoUnlockResult = await widget.viewModel.initialize();
+    if (!mounted || autoUnlockResult == null) return;
+    M3EHaptics.trigger(
+      autoUnlockResult.isSuccess
+          ? M3EHapticFeedback.heavy
+          : M3EHapticFeedback.medium,
+    );
+    M3ESnackbar.show(
+      context,
+      message: autoUnlockResult.message,
+      duration: const Duration(seconds: 3),
+    );
   }
 
   @override
@@ -57,6 +72,48 @@ class _HomeScreenState extends State<HomeScreen> {
       message: '${result.message} · ${result.channelLabel}',
       duration: const Duration(seconds: 2),
     );
+    if (!result.isSuccess) return;
+
+    final capture = await widget.viewModel.captureDoorLocation(device);
+    if (!mounted || capture == null) return;
+    switch (capture.status) {
+      case DoorLocationCaptureStatus.saved:
+      case DoorLocationCaptureStatus.failed:
+        M3ESnackbar.show(
+          context,
+          message: capture.message,
+          duration: const Duration(seconds: 3),
+        );
+        break;
+      case DoorLocationCaptureStatus.correctionSuggested:
+        final shouldUpdate = await M3EDialog.show<bool>(
+          context,
+          dialog: M3EDialog(
+            title: '更新门禁位置？',
+            content: Text('${capture.message}，是否将「${device.name}」更新到当前位置？'),
+            actions: [
+              M3EButton.text(
+                onPressed: () => Navigator.of(context).pop(false),
+                child: const Text('保留原位置'),
+              ),
+              M3EButton.tonal(
+                onPressed: () => Navigator.of(context).pop(true),
+                child: const Text('更新位置'),
+              ),
+            ],
+          ),
+        );
+        if (shouldUpdate == true && capture.location != null) {
+          await widget.viewModel.applyDoorLocationCorrection(capture.location!);
+          if (!mounted) return;
+          M3ESnackbar.show(
+            context,
+            message: '已更新「${device.name}」的门禁位置',
+            duration: const Duration(seconds: 2),
+          );
+        }
+        break;
+    }
   }
 
   void _openSettings() {
@@ -67,6 +124,10 @@ class _HomeScreenState extends State<HomeScreen> {
       MaterialPageRoute<void>(
         builder: (context) => SettingsScreen(
           session: session,
+          autoUnlockSettings: widget.viewModel.autoUnlockSettings,
+          onAutoUnlockEnabledChanged: widget.viewModel.setAutoUnlockEnabled,
+          onAutoUnlockRadiusChanged: widget.viewModel.setAutoUnlockRadius,
+          onAutoUnlockPriorityChanged: widget.viewModel.setAutoUnlockPriority,
           onLogout: widget.viewModel.logout,
           onLoggedOut: widget.onLoggedOut,
         ),

@@ -3,6 +3,7 @@ import 'package:flutter_app/data/repositories/auth_repository.dart';
 import 'package:flutter_app/data/services/api_client.dart';
 import 'package:flutter_app/data/services/device_info_service.dart';
 import 'package:flutter_app/data/services/local_storage_service.dart';
+import 'package:flutter_app/domain/models/auto_unlock_settings.dart';
 import 'package:flutter_app/domain/models/user_session.dart';
 import 'package:flutter_app/ui/core/theme/expressive_theme.dart';
 import 'package:flutter_app/ui/features/auth/view_models/login_view_model.dart';
@@ -210,6 +211,11 @@ void main() {
         dynamicColoring: false,
         home: SettingsScreen(
           session: session,
+          autoUnlockSettings: const AutoUnlockSettings(
+            enabled: true,
+            radiusMeters: 10,
+            priority: AutoUnlockPriority.remoteFirst,
+          ),
           onLogout: () async {},
           onLoggedOut: () {},
         ),
@@ -219,6 +225,12 @@ void main() {
 
     expect(find.text('设置'), findsOneWidget);
     expect(find.text('账号信息'), findsOneWidget);
+    expect(find.text('自动解锁'), findsOneWidget);
+    expect(find.text('启动时自动开门'), findsOneWidget);
+    expect(find.text('10 米'), findsOneWidget);
+    expect(find.text('网络优先'), findsOneWidget);
+    await tester.drag(find.byType(ListView), const Offset(0, -600));
+    await tester.pumpAndSettle();
     expect(find.text('测试用户'), findsOneWidget);
     expect(find.text('13800138000'), findsOneWidget);
     expect(find.text('user-123'), findsOneWidget);

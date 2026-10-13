@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../domain/models/access_device.dart';
+import '../../domain/models/auto_unlock_settings.dart';
 import '../../domain/models/house_info.dart';
 import '../models/access_metadata_cache.dart';
 import '../models/api_models.dart';
@@ -18,6 +19,7 @@ class LocalStorageService {
   static const String _keyStreetCode = 'current_street_code';
   static const String _keyCookies = 'http_cookie_jar';
   static const String _keyAccessMetadata = 'access_metadata_cache_v1';
+  static const String _keyAutoUnlockSettings = 'auto_unlock_settings_v1';
   static const String _prefixQrCode = 'sp_qrcode_';
   static const String _prefixFavorites = 'favorite_devices_';
 
@@ -122,6 +124,38 @@ class LocalStorageService {
     await _prefs.setStringList(key, keys.toList());
   }
 
+  /// Returns auto-unlock preferences only when they belong to the signed-in user.
+  AutoUnlockSettings getAutoUnlockSettings() {
+    final currentUserId = getTokenData()?.userId ?? '';
+    final raw = _prefs.getString(_keyAutoUnlockSettings);
+    if (currentUserId.isEmpty || raw == null || raw.isEmpty) {
+      return const AutoUnlockSettings();
+    }
+
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map || decoded['userId']?.toString() != currentUserId) {
+        return const AutoUnlockSettings();
+      }
+      final settings = decoded['settings'];
+      if (settings is! Map) return const AutoUnlockSettings();
+      return AutoUnlockSettings.fromJson(
+        settings.map((key, value) => MapEntry(key.toString(), value)),
+      );
+    } catch (_) {
+      return const AutoUnlockSettings();
+    }
+  }
+
+  Future<void> saveAutoUnlockSettings(AutoUnlockSettings settings) async {
+    final userId = getTokenData()?.userId ?? '';
+    if (userId.isEmpty) return;
+    await _prefs.setString(
+      _keyAutoUnlockSettings,
+      jsonEncode({'userId': userId, 'settings': settings.toJson()}),
+    );
+  }
+
   /// Returns a recent access-control snapshot for the currently signed-in user.
   AccessMetadataCache? getCachedAccessMetadata({
     Duration maxAge = accessMetadataMaxAge,
@@ -198,7 +232,8 @@ class LocalStorageService {
     await _prefs.setString(_keyCookies, jsonEncode(cookies));
   }
 
-  /// §2.6 Clear session data on logout while preserving device UUID and favorites.
+  /// §2.6 Clear session data while preserving device UUID, favorites, and the
+  /// account-scoped auto-unlock configuration for a later login.
   Future<void> clearSession() async {
     final projectCode = getProjectCode();
     await _prefs.remove(_keyUserToken);

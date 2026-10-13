@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../../domain/models/access_device.dart';
+import '../../domain/models/auto_unlock_settings.dart';
 import '../../domain/models/house_info.dart';
 import '../../domain/models/open_result.dart';
 import '../../domain/models/qr_pass.dart';
@@ -52,6 +53,12 @@ class AccessRepository {
 
   List<DiscoveredBlePeripheral> get discoveredBlePeripherals =>
       _bleService.discoveredPeripherals;
+
+  AutoUnlockSettings getAutoUnlockSettings() =>
+      _storage.getAutoUnlockSettings();
+
+  Future<void> saveAutoUnlockSettings(AutoUnlockSettings settings) =>
+      _storage.saveAutoUnlockSettings(settings);
 
   Future<void> startBleScan({
     Duration timeout = const Duration(seconds: 6),
@@ -450,6 +457,58 @@ class AccessRepository {
           ),
         );
     }
+  }
+
+  /// Opens one channel at a time and falls back to the other supported channel.
+  /// This deterministic order is used by auto-unlock; manual opening keeps the
+  /// faster dual-channel race above.
+  Future<OpenDoorResult> openDoorWithPriority({
+    required AccessDevice device,
+    required HouseInfo house,
+    required AutoUnlockPriority priority,
+  }) async {
+    final preferred = priority == AutoUnlockPriority.remoteFirst
+        ? OpenChannel.remote
+        : OpenChannel.bluetooth;
+    final fallback = priority == AutoUnlockPriority.remoteFirst
+        ? OpenChannel.bluetooth
+        : OpenChannel.remote;
+    final supported = <OpenChannel>[
+      if (device.supportsRemote) OpenChannel.remote,
+      if (device.supportsBluetooth) OpenChannel.bluetooth,
+    ];
+
+    if (supported.isEmpty) {
+      return const OpenDoorResult(
+        isSuccess: false,
+        channel: OpenChannel.remote,
+        message: '该门禁没有可用的网络或蓝牙开门方式',
+        errorCode: 40004,
+      );
+    }
+
+    final firstChannel = supported.contains(preferred) ? preferred : fallback;
+    final firstResult = await openDoor(
+      device: device,
+      house: house,
+      preferredChannel: firstChannel,
+    );
+    if (firstResult.isSuccess || supported.length == 1) return firstResult;
+
+    final secondChannel = firstChannel == preferred ? fallback : preferred;
+    final secondResult = await openDoor(
+      device: device,
+      house: house,
+      preferredChannel: secondChannel,
+    );
+    if (secondResult.isSuccess) return secondResult;
+
+    return OpenDoorResult(
+      isSuccess: false,
+      channel: OpenChannel.dualRace,
+      message: '${firstResult.message}；${secondResult.message}',
+      errorCode: secondResult.errorCode ?? firstResult.errorCode,
+    );
   }
 
   Future<OpenDoorResult> _openEasygoRemote(AccessDevice device) async {

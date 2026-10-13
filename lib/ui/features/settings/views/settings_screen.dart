@@ -2,17 +2,27 @@ import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../domain/models/user_session.dart';
+import '../../../../domain/models/auto_unlock_settings.dart';
 
 class SettingsScreen extends StatefulWidget {
   final UserSession session;
   final Future<void> Function() onLogout;
   final VoidCallback onLoggedOut;
+  final AutoUnlockSettings autoUnlockSettings;
+  final Future<String?> Function(bool enabled)? onAutoUnlockEnabledChanged;
+  final Future<void> Function(double radiusMeters)? onAutoUnlockRadiusChanged;
+  final Future<void> Function(AutoUnlockPriority priority)?
+  onAutoUnlockPriorityChanged;
 
   const SettingsScreen({
     super.key,
     required this.session,
     required this.onLogout,
     required this.onLoggedOut,
+    this.autoUnlockSettings = const AutoUnlockSettings(),
+    this.onAutoUnlockEnabledChanged,
+    this.onAutoUnlockRadiusChanged,
+    this.onAutoUnlockPriorityChanged,
   });
 
   @override
@@ -21,6 +31,55 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _isLoggingOut = false;
+  bool _isSavingAutoUnlock = false;
+  late AutoUnlockSettings _autoUnlockSettings;
+
+  @override
+  void initState() {
+    super.initState();
+    _autoUnlockSettings = widget.autoUnlockSettings;
+  }
+
+  Future<void> _setAutoUnlockEnabled(bool enabled) async {
+    if (_isSavingAutoUnlock) return;
+    setState(() => _isSavingAutoUnlock = true);
+    final error = await widget.onAutoUnlockEnabledChanged?.call(enabled);
+    if (!mounted) return;
+    setState(() {
+      _isSavingAutoUnlock = false;
+      if (error == null) {
+        _autoUnlockSettings = _autoUnlockSettings.copyWith(enabled: enabled);
+      }
+    });
+    if (error != null) {
+      M3ESnackbar.show(
+        context,
+        message: error,
+        duration: const Duration(seconds: 3),
+      );
+    }
+  }
+
+  void _setRadiusPreview(double radiusMeters) {
+    setState(() {
+      _autoUnlockSettings = _autoUnlockSettings.copyWith(
+        radiusMeters: radiusMeters.roundToDouble(),
+      );
+    });
+  }
+
+  Future<void> _saveRadius(double radiusMeters) async {
+    await widget.onAutoUnlockRadiusChanged?.call(radiusMeters.roundToDouble());
+  }
+
+  Future<void> _setPriority(Set<AutoUnlockPriority> selected) async {
+    if (selected.isEmpty) return;
+    final priority = selected.first;
+    setState(() {
+      _autoUnlockSettings = _autoUnlockSettings.copyWith(priority: priority);
+    });
+    await widget.onAutoUnlockPriorityChanged?.call(priority);
+  }
 
   String get _nickname {
     final nickname = widget.session.nickname?.trim();
@@ -139,6 +198,55 @@ class _SettingsScreenState extends State<SettingsScreen> {
               },
             ),
             const SizedBox(height: 24),
+            Text(
+              '自动解锁',
+              style: emphasized.titleMedium.copyWith(color: scheme.onSurface),
+            ),
+            const SizedBox(height: 12),
+            M3EList(
+              color: scheme.surfaceContainerLow,
+              outerRadius: 20,
+              innerRadius: 4,
+              gap: 2,
+              itemCount: 1,
+              itemBuilder: (context, _) => M3EListItem(
+                headline: '启动时自动开门',
+                supportingText: _autoUnlockSettings.enabled
+                    ? _autoUnlockSettings.doorLocations.isEmpty
+                          ? '首次手动开门成功后记录该门位置'
+                          : '已记录 ${_autoUnlockSettings.doorLocations.length} 个门禁位置'
+                    : '仅在手动开启后定位并尝试开门',
+                leading: _AccountIcon(
+                  icon: M3EIcons.location_on_rounded,
+                  color: scheme.primaryContainer,
+                  foregroundColor: scheme.onPrimaryContainer,
+                ),
+                trailing: _isSavingAutoUnlock
+                    ? const SizedBox(
+                        width: 48,
+                        height: 48,
+                        child: Center(child: M3ELoadingIndicator(size: 28)),
+                      )
+                    : M3ESwitch(
+                        value: _autoUnlockSettings.enabled,
+                        semanticLabel: '启动时自动开门',
+                        onChanged: _setAutoUnlockEnabled,
+                      ),
+                onTap: _isSavingAutoUnlock
+                    ? null
+                    : () => _setAutoUnlockEnabled(!_autoUnlockSettings.enabled),
+              ),
+            ),
+            if (_autoUnlockSettings.enabled) ...[
+              const SizedBox(height: 12),
+              _AutoUnlockControls(
+                settings: _autoUnlockSettings,
+                onRadiusChanged: _setRadiusPreview,
+                onRadiusChangeEnd: _saveRadius,
+                onPriorityChanged: _setPriority,
+              ),
+            ],
+            const SizedBox(height: 24),
             M3EButton.tonal(
               size: M3EButtonSize.md,
               shape: M3EButtonShape.round,
@@ -154,6 +262,102 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         Text('退出登录', style: TextStyle(color: scheme.error)),
                       ],
                     ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AutoUnlockControls extends StatelessWidget {
+  final AutoUnlockSettings settings;
+  final ValueChanged<double> onRadiusChanged;
+  final ValueChanged<double> onRadiusChangeEnd;
+  final ValueChanged<Set<AutoUnlockPriority>> onPriorityChanged;
+
+  const _AutoUnlockControls({
+    required this.settings,
+    required this.onRadiusChanged,
+    required this.onRadiusChangeEnd,
+    required this.onPriorityChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = M3ETheme.of(context);
+    final scheme = theme.colorScheme;
+    final emphasized = theme.typography.emphasized;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '触发半径',
+                    style: emphasized.titleSmall.copyWith(
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                ),
+                Text(
+                  '${settings.radiusMeters.round()} 米',
+                  style: TextStyle(color: scheme.primary),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '启动时位于已记录门禁的 5–20 米内才会触发',
+              style: TextStyle(color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 8),
+            M3ESlider(
+              value: settings.radiusMeters,
+              min: AutoUnlockSettings.minimumRadiusMeters,
+              max: AutoUnlockSettings.maximumRadiusMeters,
+              divisions: 15,
+              label: '${settings.radiusMeters.round()} 米',
+              semanticLabel: '自动解锁触发半径',
+              haptic: M3EHapticFeedback.light,
+              onChanged: onRadiusChanged,
+              onChangeEnd: onRadiusChangeEnd,
+            ),
+            const SizedBox(height: 16),
+            Text(
+              '开门方式优先级',
+              style: emphasized.titleSmall.copyWith(color: scheme.onSurface),
+            ),
+            const SizedBox(height: 8),
+            M3ESegmentedButton<AutoUnlockPriority>(
+              semanticLabel: '自动解锁开门方式优先级',
+              segments: const [
+                M3ESegment(
+                  value: AutoUnlockPriority.remoteFirst,
+                  label: '网络优先',
+                  icon: Icon(M3EIcons.wifi_rounded),
+                ),
+                M3ESegment(
+                  value: AutoUnlockPriority.bluetoothFirst,
+                  label: '蓝牙优先',
+                  icon: Icon(M3EIcons.bluetooth_rounded),
+                ),
+              ],
+              selected: {settings.priority},
+              onSelectionChanged: onPriorityChanged,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '优先方式失败后，会自动尝试另一种可用方式。',
+              style: TextStyle(color: scheme.onSurfaceVariant),
             ),
           ],
         ),
