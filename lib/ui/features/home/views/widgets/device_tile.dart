@@ -9,15 +9,19 @@ class DeviceTile extends StatelessWidget {
   final bool isOpening;
   final OpenDoorResult? recentResult;
   final VoidCallback? onToggleFavorite;
+  final VoidCallback? onDeleteLocation;
   final bool showFavoriteButton;
+  final bool hasSavedLocation;
 
   const DeviceTile({
     super.key,
     required this.device,
     required this.isOpening,
     this.onToggleFavorite,
+    this.onDeleteLocation,
     this.recentResult,
     this.showFavoriteButton = true,
+    this.hasSavedLocation = false,
   });
 
   @override
@@ -106,6 +110,20 @@ class DeviceTile extends StatelessWidget {
               ],
             ),
           ),
+          if (hasSavedLocation)
+            M3EIconButton(
+              key: ValueKey('saved-location-${device.uniqueKey}'),
+              variant: M3EIconButtonVariant.standard,
+              size: M3EIconButtonSize.sm,
+              tooltip: '已保存定位，点击删除',
+              haptic: M3EHapticFeedback.light,
+              icon: Icon(
+                M3EIcons.location_on_rounded,
+                size: 20,
+                color: scheme.primary,
+              ),
+              onPressed: onDeleteLocation,
+            ),
           if (isOpening) ...[
             const SizedBox(width: 12),
             const M3ELoadingIndicator(size: 24),

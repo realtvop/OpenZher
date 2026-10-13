@@ -134,6 +134,12 @@ class AutoUnlockSettings {
       doorLocations: {...doorLocations, location.deviceKey: location},
     );
   }
+
+  AutoUnlockSettings withoutDoorLocation(String deviceKey) {
+    final updatedLocations = Map<String, DoorLocation>.of(doorLocations)
+      ..remove(deviceKey);
+    return copyWith(doorLocations: updatedLocations);
+  }
 }
 
 double distanceBetweenCoordinates({

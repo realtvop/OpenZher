@@ -56,6 +56,29 @@ void main() {
     expect(distance, closeTo(10, 0.2));
   });
 
+  test('removing a door location preserves the remaining locations', () {
+    final otherLocation = DoorLocation(
+      deviceKey: 'wr:DOOR-2',
+      deviceName: '南门',
+      latitude: 25.034,
+      longitude: 121.5654,
+      accuracyMeters: 5,
+      savedAt: DateTime.utc(2026, 10, 13),
+    );
+    final settings = AutoUnlockSettings(
+      doorLocations: {
+        doorLocation.deviceKey: doorLocation,
+        otherLocation.deviceKey: otherLocation,
+      },
+    );
+
+    final updated = settings.withoutDoorLocation(doorLocation.deviceKey);
+
+    expect(updated.doorLocations, contains(otherLocation.deviceKey));
+    expect(updated.doorLocations, isNot(contains(doorLocation.deviceKey)));
+    expect(settings.doorLocations, contains(doorLocation.deviceKey));
+  });
+
   test('auto-unlock preferences are scoped to the signed-in account', () async {
     final storage = await storageFor('USER-1');
     await storage.saveAutoUnlockSettings(

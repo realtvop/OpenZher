@@ -10,7 +10,9 @@ class QuickDeviceList extends StatefulWidget {
   final List<AccessDevice> devices;
   final String? openingDeviceKey;
   final OpenDoorResult? Function(String deviceKey) recentResultFor;
+  final bool Function(String deviceKey)? hasSavedLocation;
   final ValueChanged<AccessDevice> onOpen;
+  final ValueChanged<AccessDevice>? onDeleteLocation;
   final ValueChanged<List<String>> onReorder;
 
   const QuickDeviceList({
@@ -18,7 +20,9 @@ class QuickDeviceList extends StatefulWidget {
     required this.devices,
     required this.openingDeviceKey,
     required this.recentResultFor,
+    this.hasSavedLocation,
     required this.onOpen,
+    this.onDeleteLocation,
     required this.onReorder,
   });
 
@@ -111,6 +115,11 @@ class _QuickDeviceListState extends State<QuickDeviceList> {
                 device: device,
                 isOpening: widget.openingDeviceKey == device.uniqueKey,
                 recentResult: widget.recentResultFor(device.uniqueKey),
+                hasSavedLocation:
+                    widget.hasSavedLocation?.call(device.uniqueKey) ?? false,
+                onDeleteLocation: widget.onDeleteLocation == null
+                    ? null
+                    : () => widget.onDeleteLocation!(device),
                 showFavoriteButton: false,
               );
               final highlightedTile = ColoredBox(

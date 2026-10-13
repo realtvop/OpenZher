@@ -103,6 +103,8 @@ class HomeViewModel extends ChangeNotifier {
   String? get openingDeviceKey => _openingDeviceKey;
   String? get errorMessage => _errorMessage;
   AutoUnlockSettings get autoUnlockSettings => _autoUnlockSettings;
+  bool hasSavedDoorLocation(String deviceKey) =>
+      _autoUnlockSettings.doorLocations.containsKey(deviceKey);
   UserSession? get currentSession {
     final session = _authRepository.currentSession;
     if (session == null) return null;
@@ -472,6 +474,14 @@ class HomeViewModel extends ChangeNotifier {
 
   Future<void> applyDoorLocationCorrection(DoorLocation location) =>
       _saveDoorLocation(location);
+
+  Future<void> deleteDoorLocation(String deviceKey) async {
+    if (!hasSavedDoorLocation(deviceKey)) return;
+    final updated = _autoUnlockSettings.withoutDoorLocation(deviceKey);
+    await _accessRepository.saveAutoUnlockSettings(updated);
+    _autoUnlockSettings = updated;
+    notifyListeners();
+  }
 
   Future<void> _saveDoorLocation(DoorLocation location) async {
     final updated = _autoUnlockSettings.withDoorLocation(location);

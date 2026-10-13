@@ -117,6 +117,44 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<void> _confirmDeleteDoorLocation(AccessDevice device) async {
+    final confirmed = await M3EDialog.show<bool>(
+      context,
+      dialog: M3EDialog(
+        title: '删除门禁定位？',
+        content: Text('删除「${device.name}」的已保存位置后，自动解锁将不再尝试这扇门；下次成功开门时会重新记录。'),
+        actions: [
+          M3EButton.text(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('取消'),
+          ),
+          M3EButton.tonal(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('删除定位'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    try {
+      await widget.viewModel.deleteDoorLocation(device.uniqueKey);
+      if (!mounted) return;
+      M3ESnackbar.show(
+        context,
+        message: '已删除「${device.name}」的门禁位置',
+        duration: const Duration(seconds: 2),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      M3ESnackbar.show(
+        context,
+        message: '删除门禁位置失败：$error',
+        duration: const Duration(seconds: 2),
+      );
+    }
+  }
+
   void _openSettings() {
     final session = widget.viewModel.currentSession;
     if (session == null) return;
@@ -270,7 +308,9 @@ class _HomeScreenState extends State<HomeScreen> {
                             devices: quickDevices,
                             openingDeviceKey: vm.openingDeviceKey,
                             recentResultFor: vm.recentResultFor,
+                            hasSavedLocation: vm.hasSavedDoorLocation,
                             onOpen: _handleOpenDoor,
+                            onDeleteLocation: _confirmDeleteDoorLocation,
                             onReorder: vm.reorderQuickDevices,
                           ),
                           const SizedBox(height: 12),
@@ -362,6 +402,14 @@ class _HomeScreenState extends State<HomeScreen> {
                                               recentResult: vm.recentResultFor(
                                                 device.uniqueKey,
                                               ),
+                                              hasSavedLocation: vm
+                                                  .hasSavedDoorLocation(
+                                                    device.uniqueKey,
+                                                  ),
+                                              onDeleteLocation: () =>
+                                                  _confirmDeleteDoorLocation(
+                                                    device,
+                                                  ),
                                               showFavoriteButton: true,
                                               onToggleFavorite: () =>
                                                   vm.toggleFavorite(device),

@@ -16,6 +16,7 @@ import 'package:flutter_app/domain/models/qr_pass.dart';
 import 'package:flutter_app/ui/core/theme/expressive_theme.dart';
 import 'package:flutter_app/ui/features/home/view_models/home_view_model.dart';
 import 'package:flutter_app/ui/features/home/views/home_screen.dart';
+import 'package:flutter_app/ui/features/home/views/widgets/device_tile.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:material_ui/material_ui.dart';
@@ -183,6 +184,36 @@ void main() {
     repository.complete();
     await tester.pumpAndSettle();
     expect(find.text('北门'), findsWidgets);
+  });
+
+  testWidgets('saved location icon exposes its deletion action', (
+    tester,
+  ) async {
+    var deletionRequested = false;
+
+    await tester.pumpWidget(
+      M3EMaterialApp(
+        data: ExpressiveTheme.lightData(),
+        autoTheming: false,
+        dynamicColoring: false,
+        home: Scaffold(
+          body: DeviceTile(
+            device: northDoor,
+            isOpening: false,
+            hasSavedLocation: true,
+            onDeleteLocation: () => deletionRequested = true,
+          ),
+        ),
+      ),
+    );
+
+    final locationButton = find.byKey(
+      const ValueKey('saved-location-easygo:NORTH'),
+    );
+    expect(locationButton, findsOneWidget);
+    await tester.tap(locationButton);
+
+    expect(deletionRequested, isTrue);
   });
 
   test('priority opening falls back to the second supported channel', () async {
