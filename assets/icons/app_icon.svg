@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1254 1254" role="img" aria-labelledby="title desc">
+  <title id="title">Colorful Key</title>
+  <desc id="desc">A minimal four-color key, inclined toward the upper right, with a single blue tooth pointing down-right.</desc>
+  <rect width="1254" height="1254" fill="#FFFFFF"/>
+
+  <!-- Golden foundation of the round key head. -->
+  <path fill="#FFBE2B" d="M 501,546
+    C 611,546 703,636 703,746
+    C 703,857 613,946 501,946
+    C 389,946 300,857 300,746
+    C 300,635 390,546 501,546 Z"/>
+
+  <!-- Coral lower-right section. -->
+  <path fill="#FA6C65" d="M 693,615
+    C 698,659 704,699 704,746
+    C 704,843 641,916 551,939
+    C 503,941 468,903 475,851
+    C 523,859 563,831 584,788
+    C 598,759 601,736 590,710
+    C 631,687 665,655 693,615 Z"/>
+
+  <!-- Sky-blue body and its single right-down-facing tooth. -->
+  <path fill="#55BDFB" d="M 533,550
+    C 572,559 609,546 645,511
+    L 836,330
+    C 861,305 888,311 908,324
+    C 941,346 942,380 919,408
+    L 853,469
+    L 914,529
+    C 934,549 932,577 912,598
+    C 893,619 866,619 845,598
+    L 780,538
+    L 699,616
+    C 672,653 644,681 611,700
+    C 603,705 596,709 591,710
+    C 564,674 547,617 533,550 Z"/>
+
+  <!-- Leaf-green upper-left section. -->
+  <path fill="#78C72A" d="M 300,747
+    C 300,636 390,546 501,546
+    C 539,545 570,559 587,590
+    C 611,630 598,662 581,685
+    C 559,659 529,644 500,642
+    C 452,640 410,674 395,716
+    C 373,699 347,692 324,708
+    C 311,717 305,730 300,747 Z"/>
+
+  <!-- Circular negative space. -->
+  <circle cx="496" cy="746" r="105" fill="#FFFFFF"/>
+</svg>

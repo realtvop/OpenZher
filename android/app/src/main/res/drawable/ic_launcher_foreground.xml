@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Vector foreground from assets/icons/app_icon.svg; the adaptive icon supplies the white background. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="1254"
+    android:viewportHeight="1254">
+    <path
+        android:fillColor="#FFBE2B"
+        android:pathData="M501,546 C611,546 703,636 703,746 C703,857 613,946 501,946 C389,946 300,857 300,746 C300,635 390,546 501,546 Z" />
+    <path
+        android:fillColor="#FA6C65"
+        android:pathData="M693,615 C698,659 704,699 704,746 C704,843 641,916 551,939 C503,941 468,903 475,851 C523,859 563,831 584,788 C598,759 601,736 590,710 C631,687 665,655 693,615 Z" />
+    <path
+        android:fillColor="#55BDFB"
+        android:pathData="M533,550 C572,559 609,546 645,511 L836,330 C861,305 888,311 908,324 C941,346 942,380 919,408 L853,469 L914,529 C934,549 932,577 912,598 C893,619 866,619 845,598 L780,538 L699,616 C672,653 644,681 611,700 C603,705 596,709 591,710 C564,674 547,617 533,550 Z" />
+    <path
+        android:fillColor="#78C72A"
+        android:pathData="M300,747 C300,636 390,546 501,546 C539,545 570,559 587,590 C611,630 598,662 581,685 C559,659 529,644 500,642 C452,640 410,674 395,716 C373,699 347,692 324,708 C311,717 305,730 300,747 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M391,746 A105,105 0,1 0,601 746 A105,105 0,1 0,391 746 Z" />
+</vector>
