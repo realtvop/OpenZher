@@ -1,17 +1,27 @@
-# flutter_app
+# 开这儿 (OpenZher)
 
-A new Flutter project.
+基于 Flutter 构建的「住这儿」第三方极简门禁客户端，采用 Material 3 Expressive 设计，只做开门一件事。
 
-## Getting Started
+## 功能特性
 
-This project is a starting point for a Flutter application.
+- **通行码秒开**：本地缓存优先展示，后台自动刷新，点击可全屏放大。
+- **双通道开门**：支持蓝牙 (BLE) 与远程网络并发开门，自动扫描并置顶附近门禁。
+- **多门禁支持**：兼容睿开、万睿、云丁门禁设备，支持常用门禁收藏与搜索。
+- **纯净无广告**：仅保留登录与开门核心功能，所有凭证仅保存在本地设备。
 
-A few resources to get you started if this is your first Flutter project:
+## 运行与构建
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+```bash
+flutter pub get
+flutter run
+```
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+构建安装包：
+
+```bash
+flutter build apk --release
+```
+
+## 免责声明
+
+本项目为个人开源学习项目，与「住这儿」官方无关。所有账号数据仅保存在本地并直连官方接口，仅供个人合法通行使用。
