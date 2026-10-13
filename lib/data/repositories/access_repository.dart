@@ -57,8 +57,16 @@ class AccessRepository {
   AutoUnlockSettings getAutoUnlockSettings() =>
       _storage.getAutoUnlockSettings();
 
+  List<String> getQuickDeviceOrder(String projectCode) =>
+      _storage.getQuickDeviceOrder(projectCode);
+
   Future<void> saveAutoUnlockSettings(AutoUnlockSettings settings) =>
       _storage.saveAutoUnlockSettings(settings);
+
+  Future<void> saveQuickDeviceOrder(
+    String projectCode,
+    List<String> orderedKeys,
+  ) => _storage.saveQuickDeviceOrder(projectCode, orderedKeys);
 
   Future<void> startBleScan({
     Duration timeout = const Duration(seconds: 6),

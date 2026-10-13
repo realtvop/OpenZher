@@ -70,6 +70,7 @@ class HomeViewModel extends ChangeNotifier {
   String? _openingDeviceKey;
   String? _errorMessage;
   final Map<String, OpenDoorResult> _recentOpenResults = {};
+  List<String> _quickDeviceOrder = const [];
   late AutoUnlockSettings _autoUnlockSettings;
   bool _hasInitialized = false;
 
@@ -116,6 +117,22 @@ class HomeViewModel extends ChangeNotifier {
 
   List<AccessDevice> get nearbyBleMatchedDevices =>
       _devices.where((d) => d.isBleNearby).toList();
+
+  List<AccessDevice> get quickDevices {
+    final favorites = favoriteDevices;
+    final nearby = nearbyBleMatchedDevices;
+    final base = <AccessDevice>[
+      ...favorites,
+      ...nearby.where((device) => !device.isFavorite),
+    ];
+    final byKey = {for (final device in base) device.uniqueKey: device};
+    final ordered = <AccessDevice>[];
+    for (final key in _quickDeviceOrder) {
+      final device = byKey.remove(key);
+      if (device != null) ordered.add(device);
+    }
+    return [...ordered, ...byKey.values];
+  }
 
   List<AccessDevice> get filteredAllDevices {
     final query = _searchQuery.trim().toLowerCase();
@@ -297,6 +314,9 @@ class HomeViewModel extends ChangeNotifier {
     _podConfig = snapshot.podConfig;
     _userMobile = snapshot.userMobile;
     _userDisplayName = snapshot.userDisplayName;
+    _quickDeviceOrder = _accessRepository.getQuickDeviceOrder(
+      snapshot.currentHouse.projectCode,
+    );
   }
 
   Future<void> refreshQrCode() async {
@@ -348,6 +368,22 @@ class HomeViewModel extends ChangeNotifier {
     _devices = _devices
         .map((d) => d.copyWith(isFavorite: favorites.contains(d.uniqueKey)))
         .toList();
+    notifyListeners();
+  }
+
+  Future<void> reorderQuickDevices(List<String> orderedKeys) async {
+    final currentKeys = quickDevices.map((device) => device.uniqueKey).toSet();
+    final seen = <String>{};
+    final normalized = [
+      ...orderedKeys.where((key) => currentKeys.contains(key) && seen.add(key)),
+      ...quickDevices
+          .map((device) => device.uniqueKey)
+          .where((key) => seen.add(key)),
+      ..._quickDeviceOrder.where((key) => !currentKeys.contains(key)),
+    ];
+    final projectCode = _currentHouse?.projectCode ?? '';
+    await _accessRepository.saveQuickDeviceOrder(projectCode, normalized);
+    _quickDeviceOrder = normalized;
     notifyListeners();
   }
 
@@ -466,13 +502,6 @@ class HomeViewModel extends ChangeNotifier {
 
   Future<void> setAutoUnlockPriority(AutoUnlockPriority priority) async {
     final updated = _autoUnlockSettings.copyWith(priority: priority);
-    await _accessRepository.saveAutoUnlockSettings(updated);
-    _autoUnlockSettings = updated;
-    notifyListeners();
-  }
-
-  Future<void> reorderAutoUnlockDoors(List<String> orderedKeys) async {
-    final updated = _autoUnlockSettings.reorderDoors(orderedKeys);
     await _accessRepository.saveAutoUnlockSettings(updated);
     _autoUnlockSettings = updated;
     notifyListeners();

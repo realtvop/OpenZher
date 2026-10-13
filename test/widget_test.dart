@@ -3,11 +3,13 @@ import 'package:flutter_app/data/repositories/auth_repository.dart';
 import 'package:flutter_app/data/services/api_client.dart';
 import 'package:flutter_app/data/services/device_info_service.dart';
 import 'package:flutter_app/data/services/local_storage_service.dart';
+import 'package:flutter_app/domain/models/access_device.dart';
 import 'package:flutter_app/domain/models/auto_unlock_settings.dart';
 import 'package:flutter_app/domain/models/user_session.dart';
 import 'package:flutter_app/ui/core/theme/expressive_theme.dart';
 import 'package:flutter_app/ui/features/auth/view_models/login_view_model.dart';
 import 'package:flutter_app/ui/features/auth/views/login_screen.dart';
+import 'package:flutter_app/ui/features/home/views/widgets/quick_device_list.dart';
 import 'package:flutter_app/ui/features/settings/views/settings_screen.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
@@ -237,64 +239,53 @@ void main() {
     expect(find.text('退出登录'), findsOneWidget);
   });
 
-  testWidgets('allowed doors use whole-card long-press reordering', (
+  testWidgets('quick doors reorder by long-pressing the whole card', (
     tester,
   ) async {
+    const northDoor = AccessDevice(
+      uniqueKey: 'door-north',
+      id: 'north',
+      code: 'north',
+      name: '北门',
+      vendor: DeviceVendorType.easygo,
+      supportsBluetooth: true,
+      supportsRemote: true,
+      isFavorite: true,
+    );
+    const southDoor = AccessDevice(
+      uniqueKey: 'door-south',
+      id: 'south',
+      code: 'south',
+      name: '南门',
+      vendor: DeviceVendorType.easygo,
+      supportsBluetooth: true,
+      supportsRemote: true,
+      isFavorite: true,
+    );
     final reorderedKeys = <List<String>>[];
-    final now = DateTime.utc(2026, 10, 13);
-    final locations = {
-      'door-north': DoorLocation(
-        deviceKey: 'door-north',
-        deviceName: '北门',
-        latitude: 25,
-        longitude: 121,
-        accuracyMeters: 5,
-        savedAt: now,
-      ),
-      'door-south': DoorLocation(
-        deviceKey: 'door-south',
-        deviceName: '南门',
-        latitude: 25,
-        longitude: 121,
-        accuracyMeters: 5,
-        savedAt: now,
-      ),
-    };
 
     await tester.pumpWidget(
       M3EMaterialApp(
         data: ExpressiveTheme.lightData(),
         autoTheming: false,
         dynamicColoring: false,
-        home: SettingsScreen(
-          session: const UserSession(
-            accessToken: 'access-token',
-            refreshToken: 'refresh-token',
-            expires: 2000000000,
-            expiresIn: 3600,
-            userId: 'user-123',
+        home: Scaffold(
+          body: QuickDeviceList(
+            devices: const [northDoor, southDoor],
+            openingDeviceKey: null,
+            recentResultFor: (_) => null,
+            onOpen: (_) {},
+            onReorder: (keys) => reorderedKeys.add([...keys]),
           ),
-          autoUnlockSettings: AutoUnlockSettings(
-            enabled: true,
-            doorLocations: locations,
-          ),
-          onAutoUnlockDoorOrderChanged: (keys) async {
-            reorderedKeys.add([...keys]);
-          },
-          onLogout: () async {},
-          onLoggedOut: () {},
         ),
       ),
     );
     await tester.pumpAndSettle();
-    await tester.drag(find.byType(ListView), const Offset(0, -500));
-    await tester.pumpAndSettle();
 
     expect(find.byType(ReorderableListView), findsNothing);
     expect(find.byType(LongPressDraggable<String>), findsNWidgets(2));
-
-    final northCard = find.byKey(const ValueKey('auto-unlock-door-door-north'));
-    final southCard = find.byKey(const ValueKey('auto-unlock-door-door-south'));
+    final northCard = find.byKey(const ValueKey('quick-device-door-north'));
+    final southCard = find.byKey(const ValueKey('quick-device-door-south'));
     final gesture = await tester.startGesture(tester.getCenter(northCard));
     await tester.pump(const Duration(seconds: 1));
     expect(find.text('北门'), findsNWidgets(2));
@@ -302,6 +293,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     await gesture.up();
     await tester.pumpAndSettle();
+
     expect(reorderedKeys, [
       ['door-south', 'door-north'],
     ]);

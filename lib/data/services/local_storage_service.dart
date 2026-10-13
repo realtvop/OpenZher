@@ -22,6 +22,7 @@ class LocalStorageService {
   static const String _keyAutoUnlockSettings = 'auto_unlock_settings_v1';
   static const String _prefixQrCode = 'sp_qrcode_';
   static const String _prefixFavorites = 'favorite_devices_';
+  static const String _prefixQuickDeviceOrder = 'quick_device_order_';
 
   static const Duration accessMetadataMaxAge = Duration(days: 7);
 
@@ -122,6 +123,21 @@ class LocalStorageService {
   Future<void> saveFavoriteDeviceKeys(String projectCode, Set<String> keys) async {
     final key = '$_prefixFavorites${projectCode.isEmpty ? "default" : projectCode}';
     await _prefs.setStringList(key, keys.toList());
+  }
+
+  List<String> getQuickDeviceOrder(String projectCode) {
+    final key =
+        '$_prefixQuickDeviceOrder${projectCode.isEmpty ? "default" : projectCode}';
+    return List.unmodifiable(_prefs.getStringList(key) ?? const <String>[]);
+  }
+
+  Future<void> saveQuickDeviceOrder(
+    String projectCode,
+    List<String> orderedKeys,
+  ) async {
+    final key =
+        '$_prefixQuickDeviceOrder${projectCode.isEmpty ? "default" : projectCode}';
+    await _prefs.setStringList(key, orderedKeys);
   }
 
   /// Returns auto-unlock preferences only when they belong to the signed-in user.

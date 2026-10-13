@@ -13,8 +13,6 @@ class SettingsScreen extends StatefulWidget {
   final Future<void> Function(double radiusMeters)? onAutoUnlockRadiusChanged;
   final Future<void> Function(AutoUnlockPriority priority)?
   onAutoUnlockPriorityChanged;
-  final Future<void> Function(List<String> orderedKeys)?
-  onAutoUnlockDoorOrderChanged;
 
   const SettingsScreen({
     super.key,
@@ -25,7 +23,6 @@ class SettingsScreen extends StatefulWidget {
     this.onAutoUnlockEnabledChanged,
     this.onAutoUnlockRadiusChanged,
     this.onAutoUnlockPriorityChanged,
-    this.onAutoUnlockDoorOrderChanged,
   });
 
   @override
@@ -82,16 +79,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _autoUnlockSettings = _autoUnlockSettings.copyWith(priority: priority);
     });
     await widget.onAutoUnlockPriorityChanged?.call(priority);
-  }
-
-  Future<void> _reorderDoors(int oldIndex, int newIndex) async {
-    final orderedKeys = [..._autoUnlockSettings.orderedDoorKeys];
-    final movedKey = orderedKeys.removeAt(oldIndex);
-    orderedKeys.insert(newIndex, movedKey);
-    setState(() {
-      _autoUnlockSettings = _autoUnlockSettings.reorderDoors(orderedKeys);
-    });
-    await widget.onAutoUnlockDoorOrderChanged?.call(orderedKeys);
   }
 
   String get _nickname {
@@ -257,7 +244,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onRadiusChanged: _setRadiusPreview,
                 onRadiusChangeEnd: _saveRadius,
                 onPriorityChanged: _setPriority,
-                onDoorsReordered: _reorderDoors,
               ),
             ],
             const SizedBox(height: 24),
@@ -289,14 +275,12 @@ class _AutoUnlockControls extends StatelessWidget {
   final ValueChanged<double> onRadiusChanged;
   final ValueChanged<double> onRadiusChangeEnd;
   final ValueChanged<Set<AutoUnlockPriority>> onPriorityChanged;
-  final ReorderCallback onDoorsReordered;
 
   const _AutoUnlockControls({
     required this.settings,
     required this.onRadiusChanged,
     required this.onRadiusChangeEnd,
     required this.onPriorityChanged,
-    required this.onDoorsReordered,
   });
 
   @override
@@ -304,8 +288,6 @@ class _AutoUnlockControls extends StatelessWidget {
     final theme = M3ETheme.of(context);
     final scheme = theme.colorScheme;
     final emphasized = theme.typography.emphasized;
-    final doorLocations = settings.orderedDoorLocations;
-    final doorKeys = settings.orderedDoorKeys;
     return DecoratedBox(
       decoration: BoxDecoration(
         color: scheme.surfaceContainerLow,
@@ -377,125 +359,7 @@ class _AutoUnlockControls extends StatelessWidget {
               '优先方式失败后，会自动尝试另一种可用方式。',
               style: TextStyle(color: scheme.onSurfaceVariant),
             ),
-            if (doorLocations.isNotEmpty) ...[
-              const SizedBox(height: 20),
-              Text(
-                '允许门禁列表',
-                style: emphasized.titleSmall.copyWith(color: scheme.onSurface),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '长按卡片并拖动即可调整顺序',
-                style: TextStyle(color: scheme.onSurfaceVariant),
-              ),
-              const SizedBox(height: 10),
-              LayoutBuilder(
-                builder: (context, constraints) => Column(
-                  children: [
-                    for (var index = 0; index < doorLocations.length; index++)
-                      Padding(
-                        key: ValueKey(
-                          'auto-unlock-door-${doorLocations[index].deviceKey}',
-                        ),
-                        padding: EdgeInsets.only(
-                          bottom: index == doorLocations.length - 1 ? 0 : 6,
-                        ),
-                        child: DragTarget<String>(
-                          onWillAcceptWithDetails: (details) =>
-                              details.data != doorLocations[index].deviceKey,
-                          onAcceptWithDetails: (details) {
-                            final oldIndex = doorKeys.indexOf(details.data);
-                            if (oldIndex >= 0 && oldIndex != index) {
-                              onDoorsReordered(oldIndex, index);
-                            }
-                          },
-                          builder: (context, candidates, _) {
-                            final location = doorLocations[index];
-                            final isTarget = candidates.isNotEmpty;
-                            return LongPressDraggable<String>(
-                              data: location.deviceKey,
-                              feedback: SizedBox(
-                                width: constraints.maxWidth,
-                                child: _AllowedDoorCard(
-                                  location: location,
-                                  color: scheme.primaryContainer,
-                                  elevation: 8,
-                                ),
-                              ),
-                              childWhenDragging: Opacity(
-                                opacity: 0.35,
-                                child: _AllowedDoorCard(
-                                  location: location,
-                                  color: scheme.surfaceContainerHigh,
-                                ),
-                              ),
-                              child: _AllowedDoorCard(
-                                location: location,
-                                color: isTarget
-                                    ? scheme.secondaryContainer
-                                    : scheme.surfaceContainerHigh,
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ],
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _AllowedDoorCard extends StatelessWidget {
-  final DoorLocation location;
-  final Color color;
-  final double elevation;
-
-  const _AllowedDoorCard({
-    required this.location,
-    required this.color,
-    this.elevation = 0,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = M3ETheme.of(context);
-    final scheme = theme.colorScheme;
-    return Semantics(
-      label: location.deviceName,
-      hint: '长按并拖动到另一张卡片以调整顺序',
-      child: Material(
-        color: color,
-        elevation: elevation,
-        shadowColor: scheme.shadow,
-        borderRadius: BorderRadius.circular(16),
-        clipBehavior: Clip.antiAlias,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-          child: Row(
-            children: [
-              Icon(
-                M3EIcons.door_sliding_rounded,
-                size: 20,
-                color: scheme.primary,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  location.deviceName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.typography.emphasized.bodyLarge.copyWith(
-                    color: scheme.onSurface,
-                  ),
-                ),
-              ),
-            ],
-          ),
         ),
       ),
     );

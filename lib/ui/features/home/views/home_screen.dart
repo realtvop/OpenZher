@@ -6,6 +6,7 @@ import '../../settings/views/settings_screen.dart';
 import '../view_models/home_view_model.dart';
 import 'widgets/ble_scan_banner.dart';
 import 'widgets/device_tile.dart';
+import 'widgets/quick_device_list.dart';
 import 'widgets/qr_pass_card.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -128,7 +129,6 @@ class _HomeScreenState extends State<HomeScreen> {
           onAutoUnlockEnabledChanged: widget.viewModel.setAutoUnlockEnabled,
           onAutoUnlockRadiusChanged: widget.viewModel.setAutoUnlockRadius,
           onAutoUnlockPriorityChanged: widget.viewModel.setAutoUnlockPriority,
-          onAutoUnlockDoorOrderChanged: widget.viewModel.reorderAutoUnlockDoors,
           onLogout: widget.viewModel.logout,
           onLoggedOut: widget.onLoggedOut,
         ),
@@ -146,11 +146,8 @@ class _HomeScreenState extends State<HomeScreen> {
       listenable: widget.viewModel,
       builder: (context, _) {
         final vm = widget.viewModel;
-        final favorites = vm.favoriteDevices;
         final nearbyBle = vm.nearbyBleMatchedDevices;
-        final extraNearby =
-            nearbyBle.where((d) => !d.isFavorite).toList(growable: false);
-        final quickDevices = <AccessDevice>[...favorites, ...extraNearby];
+        final quickDevices = vm.quickDevices;
         final allDevices = vm.allDevices;
         final filteredDevices = vm.filteredAllDevices;
 
@@ -216,25 +213,12 @@ class _HomeScreenState extends State<HomeScreen> {
                         )
                       else ...[
                         if (quickDevices.isNotEmpty) ...[
-                          M3EList(
-                            color: scheme.surfaceContainerLow,
-                            outerRadius: 20,
-                            innerRadius: 4,
-                            gap: 2,
-                            itemCount: quickDevices.length,
-                            onTap: (index) =>
-                                _handleOpenDoor(quickDevices[index]),
-                            itemBuilder: (context, index) {
-                              final device = quickDevices[index];
-                              return DeviceTile(
-                                device: device,
-                                isOpening:
-                                    vm.openingDeviceKey == device.uniqueKey,
-                                recentResult:
-                                    vm.recentResultFor(device.uniqueKey),
-                                showFavoriteButton: false,
-                              );
-                            },
+                          QuickDeviceList(
+                            devices: quickDevices,
+                            openingDeviceKey: vm.openingDeviceKey,
+                            recentResultFor: vm.recentResultFor,
+                            onOpen: _handleOpenDoor,
+                            onReorder: vm.reorderQuickDevices,
                           ),
                           const SizedBox(height: 12),
                         ],
