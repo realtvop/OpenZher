@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -151,6 +152,17 @@ class _ZhuzherAppState extends State<ZhuzherApp> {
       autoTheming: true,
       dynamicColoring: true,
       drawUnderSystemBars: true,
+      appBuilder: (context, child) {
+        final theme = Theme.of(context);
+        final content = child ?? const SizedBox.shrink();
+        if (theme.platform != TargetPlatform.iOS) return content;
+
+        // iOS expects the background brightness, not the icon brightness.
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: SystemUiOverlayStyle(statusBarBrightness: theme.brightness),
+          child: content,
+        );
+      },
       home: AnimatedSwitcher(
         duration: const Duration(milliseconds: 280),
         child: _session == null
