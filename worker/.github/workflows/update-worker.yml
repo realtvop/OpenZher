@@ -1,0 +1,63 @@
+name: Update OpenZher Worker
+
+on: workflow_dispatch
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-openzher-worker
+
+jobs:
+  update:
+    if: github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out deployment repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Get upstream Worker files
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 https://github.com/realtvop/OpenZher.git refs/heads/main
+          snapshot=$(mktemp -d)
+          trap 'rm -rf "$snapshot"' EXIT
+          git archive FETCH_HEAD:worker | tar -x -C "$snapshot"
+
+          # Wrangler configuration belongs to the deployment repository.
+          rsync -a --delete "$snapshot/src/" src/
+          rsync -a --delete "$snapshot/test/" test/
+          cp "$snapshot"/{.gitignore,LICENSE,README.md,package.json,package-lock.json,tsconfig.json} .
+          git add -- .gitignore LICENSE README.md package.json package-lock.json src test tsconfig.json
+
+      - name: Test updated Worker
+        run: |
+          npm ci
+          npm test
+          npm run typecheck
+
+      - name: Commit and push update
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if git diff --cached --quiet; then
+            echo 'The Worker is already up to date.'
+            exit 0
+          fi
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Update OpenZher Worker to $(git rev-parse --short FETCH_HEAD)"
+          gh auth setup-git
+          git push origin "HEAD:$GITHUB_REF"

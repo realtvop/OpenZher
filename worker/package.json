@@ -1,8 +1,16 @@
 {
   "name": "openzher-sync",
   "private": true,
+  "license": "GPL-3.0-only",
   "type": "module",
   "engines": { "node": ">=24" },
+  "cloudflare": {
+    "bindings": {
+      "SYNC_SECRET": {
+        "description": "Generate a random secret of at least 32 characters and save it for pairing in OpenZher."
+      }
+    }
+  },
   "scripts": {
     "test": "node --test test/worker.test.ts",
     "typecheck": "tsc --noEmit",
@@ -10,7 +18,6 @@
     "deploy": "wrangler deploy"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^4.0.0",
     "typescript": "^5.8.0",
     "wrangler": "^4.0.0"
   }

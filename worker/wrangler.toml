@@ -4,8 +4,8 @@ compatibility_date = "2026-10-01"
 
 [[kv_namespaces]]
 binding = "OPENZHER_KV"
-# Replace this value with the ID of your Workers KV namespace.
-id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+# Deploy to Cloudflare replaces this template ID. For CLI deploys, set your KV ID here.
+id = "00000000000000000000000000000000"
 
 [triggers]
 crons = ["0 */12 * * *"]

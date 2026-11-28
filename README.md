@@ -9,6 +9,12 @@
 - **多门禁支持**：兼容睿开、万睿、云丁门禁设备，支持常用门禁收藏与搜索。
 - **纯净无广告**：仅保留登录与开门核心功能，所有凭证仅保存在本地设备。
 
+## 云同步 Worker
+
+[![部署到 Cloudflare](https://img.shields.io/badge/Deploy%20to%20Cloudflare-2B2B2B?logo=cloudflare&logoColor=F38020)](https://deploy.workers.cloudflare.com/?url=https%3A%2F%2Fgithub.com%2Frealtvop%2FOpenZher%2Ftree%2Fmain%2Fworker)
+
+[部署、配对与更新说明](worker/README.md)
+
 ## 运行与构建
 
 ```bash
