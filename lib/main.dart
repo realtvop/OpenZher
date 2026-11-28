@@ -14,13 +14,14 @@ import 'data/services/local_storage_service.dart';
 import 'data/services/location_service.dart';
 import 'domain/models/user_session.dart';
 import 'ui/core/theme/expressive_theme.dart';
+import 'ui/core/theme/ios_keyboard_appearance.dart';
 import 'ui/features/auth/view_models/login_view_model.dart';
 import 'ui/features/auth/views/login_screen.dart';
 import 'ui/features/home/view_models/home_view_model.dart';
 import 'ui/features/home/views/home_screen.dart';
 
 Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
+  OpenZherWidgetsBinding();
   final storage = await LocalStorageService.create();
   final apiClient = ZhuzherApiClient(storage: storage);
   final authRepository = AuthRepository(
