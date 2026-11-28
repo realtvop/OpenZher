@@ -41,7 +41,9 @@ class _HomeScreenState extends State<HomeScreen> {
       text: widget.viewModel.searchQuery,
     );
     _searchController.addListener(_handleSearchChanged);
-    _initialize();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_initialize());
+    });
   }
 
   Future<void> _initialize() async {
@@ -237,16 +239,18 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  void _openSettings() {
+  Future<void> _openSettings() async {
+    final version = await widget.viewModel.loadCurrentAppVersion();
+    if (!mounted) return;
     final session = widget.viewModel.currentSession;
-    if (session == null) return;
+    if (session == null || session.isExpired) return;
 
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (context) => SettingsScreen(
           session: session,
           autoUnlockSettings: widget.viewModel.autoUnlockSettings,
-          currentAppVersion: widget.viewModel.currentAppVersion,
+          currentAppVersion: version,
           availableUpdate: widget.viewModel.availableUpdate,
           onCheckForUpdate: widget.viewModel.checkForUpdateManually,
           onAutoUnlockEnabledChanged: widget.viewModel.setAutoUnlockEnabled,

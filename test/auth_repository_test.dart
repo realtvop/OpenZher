@@ -146,6 +146,7 @@ Future<
 _cloudFixture({
   required MockClientHandler worker,
   MockClientHandler? upstream,
+  Future<DeviceInfo> Function()? deviceInfoLoader,
 }) async {
   SharedPreferences.setMockInitialValues({});
   final storage = await LocalStorageService.create();
@@ -160,7 +161,8 @@ _cloudFixture({
   addTearDown(workerClient.close);
   final api = ZhuzherApiClient(
     storage: storage,
-    deviceInfo: _localDevice,
+    deviceInfo: deviceInfoLoader == null ? _localDevice : null,
+    deviceInfoLoader: deviceInfoLoader,
     httpClient: upstreamClient,
   );
   return (
@@ -179,6 +181,8 @@ void _cloudSyncTests() {
     final snapshot = _snapshot(version: 3);
     final upstreamRequests = <http.Request>[];
     final fixture = await _cloudFixture(
+      deviceInfoLoader: () async =>
+          fail('Shared profile should skip local device info'),
       worker: (request) async {
         expect(request.url.toString(), '$_workerUrl/v1/session');
         expect(request.headers['authorization'], 'Bearer $_secret');
@@ -437,7 +441,7 @@ void _cloudSyncTests() {
 
   for (final expired in [false, true]) {
     test(
-      'Worker refresh failure ${expired ? 'hides the expired session' : 'keeps a still-valid session'}',
+      'Worker refresh failure ${expired ? 'clears the expired session' : 'keeps a still-valid session'}',
       () async {
         final snapshot = _snapshot(expiresIn: expired ? -1 : 3600);
         final fixture = await _cloudFixture(
@@ -462,7 +466,7 @@ void _cloudSyncTests() {
         expect(session, expired ? isNull : same(connection.session));
         expect(
           fixture.storage.getTokenData()?.accessToken,
-          snapshot.token.accessToken,
+          expired ? isNull : snapshot.token.accessToken,
         );
         expect(
           fixture.repository.cloudSyncConfig?.lastRefreshStatus,

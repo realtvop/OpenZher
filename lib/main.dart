@@ -7,11 +7,9 @@ import 'package:material_ui/material_ui.dart';
 import 'data/repositories/access_repository.dart';
 import 'data/repositories/auth_repository.dart';
 import 'data/services/api_client.dart';
-import 'data/services/app_info_service.dart';
 import 'data/services/app_update_service.dart';
 import 'data/services/ble_door_service.dart';
 import 'data/services/cloud_sync_client.dart';
-import 'data/services/device_info_service.dart';
 import 'data/services/local_storage_service.dart';
 import 'data/services/location_service.dart';
 import 'domain/models/user_session.dart';
@@ -23,18 +21,8 @@ import 'ui/features/home/views/home_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // Both calls use platform channels, so start them together rather than
-  // adding their latency serially before the first useful screen.
-  final storageFuture = LocalStorageService.create();
-  final deviceInfoFuture = DeviceInfoService.load();
-  final appInfoFuture = AppInfoService.load();
-  final storage = await storageFuture;
-  final deviceInfo = await deviceInfoFuture;
-  final appVersion = await appInfoFuture;
-  final apiClient = ZhuzherApiClient(
-    storage: storage,
-    deviceInfo: deviceInfo,
-  );
+  final storage = await LocalStorageService.create();
+  final apiClient = ZhuzherApiClient(storage: storage);
   final authRepository = AuthRepository(
     apiClient: apiClient,
     storage: storage,
@@ -45,10 +33,7 @@ Future<void> main() async {
     storage: storage,
     bleService: BleDoorService(),
   );
-  final updateService = AppUpdateService(
-    storage: storage,
-    currentVersion: appVersion,
-  );
+  final updateService = AppUpdateService(storage: storage);
 
   runApp(
     ZhuzherApp(
@@ -85,21 +70,11 @@ class _ZhuzherAppState extends State<ZhuzherApp> {
   UserSession? _session;
   LoginViewModel? _loginViewModel;
   HomeViewModel? _homeViewModel;
-  late bool _isRestoringSession;
 
   @override
   void initState() {
     super.initState();
-    final cachedSession = widget.initialSession;
-    _isRestoringSession = cachedSession?.isExpired == true;
-    if (_isRestoringSession) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_restoreExpiredSession());
-      });
-      return;
-    }
-
-    _session = cachedSession;
+    _session = widget.initialSession;
     _rebuildViewModels();
     if (_session != null &&
         (widget.authRepository.isCloudSyncMode || _session!.shouldRefresh)) {
@@ -109,30 +84,21 @@ class _ZhuzherAppState extends State<ZhuzherApp> {
     }
   }
 
-  Future<void> _restoreExpiredSession() async {
-    UserSession? session;
-    try {
-      session = await widget.authRepository.refreshSessionIfNeeded();
-    } catch (_) {
-      // Fall back to login if session restoration fails.
-    }
-    if (!mounted) return;
-    setState(() {
-      _isRestoringSession = false;
-      _session = session?.isExpired == false ? session : null;
-      _rebuildViewModels();
-    });
-  }
-
   Future<void> _syncOrRefreshAfterFirstFrame() async {
     final home = _homeViewModel;
     // Cloud refresh first pulls the Worker snapshot, even for fresh tokens.
-    final refreshed = await widget.authRepository.refreshSessionIfNeeded();
+    UserSession? refreshed;
+    try {
+      refreshed = await widget.authRepository.refreshSessionIfNeeded();
+    } catch (_) {
+      refreshed = widget.authRepository.currentSession;
+    }
     if (!mounted || !identical(home, _homeViewModel)) return;
 
-    if (refreshed == null) {
+    if (refreshed == null || refreshed.isExpired) {
       if (_session != null) {
         widget.accessRepository.clearCachedState();
+        unawaited(widget.accessRepository.stopBleScan());
         _handleLoggedOut();
       }
       return;
@@ -190,6 +156,8 @@ class _ZhuzherAppState extends State<ZhuzherApp> {
       title: '开这儿',
       debugShowCheckedModeBanner: false,
       data: ExpressiveTheme.lightData(),
+      theme: ExpressiveTheme.lightTheme,
+      darkTheme: ExpressiveTheme.darkTheme,
       autoTheming: true,
       dynamicColoring: true,
       drawUnderSystemBars: true,
@@ -206,12 +174,7 @@ class _ZhuzherAppState extends State<ZhuzherApp> {
       },
       home: AnimatedSwitcher(
         duration: const Duration(milliseconds: 280),
-        child: _isRestoringSession
-            ? const Scaffold(
-                key: ValueKey('restoring_session'),
-                body: Center(child: Text('正在恢复会话…')),
-              )
-            : _session == null
+        child: _session == null
             ? LoginScreen(
                 key: const ValueKey('login_screen'),
                 viewModel: _loginViewModel!,

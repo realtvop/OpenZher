@@ -13,27 +13,49 @@ class ZhuzherApiClient {
   static const String chaosBaseUrl = 'https://api.5th.zone/p/chaos';
   static const String acsBaseUrl = 'https://acs.vankeservice.com/acs-app-api';
 
+  static const Duration requestTimeout = Duration(seconds: 12);
+
   final http.Client _httpClient;
   final LocalStorageService _storage;
-  final DeviceInfo _deviceInfo;
+  final Future<DeviceInfo> Function() _deviceInfoLoader;
+  DeviceInfo? _localDeviceInfo;
+  late final Future<DeviceInfo> _localDeviceInfoFuture = Future.sync(
+    _deviceInfoLoader,
+  ).then((info) => _localDeviceInfo = info);
   late final Map<String, Map<String, String>> _cookieJar;
 
   ZhuzherApiClient({
     required LocalStorageService storage,
-    required DeviceInfo deviceInfo,
+    DeviceInfo? deviceInfo,
+    Future<DeviceInfo> Function()? deviceInfoLoader,
     http.Client? httpClient,
-  })  : _storage = storage,
-        _deviceInfo = deviceInfo,
-        _httpClient = httpClient ?? http.Client() {
+  }) : _storage = storage,
+       _localDeviceInfo = deviceInfo,
+       _deviceInfoLoader = deviceInfoLoader ?? DeviceInfoService.load,
+       _httpClient = httpClient ?? http.Client() {
     _cookieJar = _storage.loadCookies();
   }
 
-  DeviceInfo get localDeviceInfo => _deviceInfo;
+  DeviceInfo get localDeviceInfo =>
+      _localDeviceInfo ??
+      const DeviceInfo(model: 'Unknown', osVersion: 'Unknown');
 
-  DeviceInfo get _effectiveDeviceInfo {
-    final profile = _storage.getSharedDeviceProfile();
-    if (profile == null) return _deviceInfo;
-    return DeviceInfo(model: profile.model, osVersion: profile.osVersion);
+  Future<DeviceInfo> loadLocalDeviceInfo() async =>
+      _localDeviceInfo ?? await _localDeviceInfoFuture;
+
+  Future<(String, DeviceInfo)> _getDeviceIdentity() async {
+    var profile = _storage.getSharedDeviceProfile();
+    if (profile == null && _localDeviceInfo == null) {
+      await loadLocalDeviceInfo();
+      profile = _storage.getSharedDeviceProfile();
+    }
+    if (profile != null) {
+      return (
+        profile.deviceUuid,
+        DeviceInfo(model: profile.model, osVersion: profile.osVersion),
+      );
+    }
+    return (_storage.getOrCreateDeviceUuid(), localDeviceInfo);
   }
 
   void reloadCookiesFromStorage() {
@@ -42,16 +64,26 @@ class ZhuzherApiClient {
       ..addAll(_storage.loadCookies());
   }
 
+  TokenDataDto? _getRequestToken() {
+    final token = _storage.getTokenData();
+    if (token != null &&
+        token.accessToken.isNotEmpty &&
+        token.expires <= DateTime.now().millisecondsSinceEpoch ~/ 1000) {
+      throw const ApiException(code: 401, message: '登录会话已过期');
+    }
+    return token;
+  }
+
   /// §1.2 Builds standard Zhuzher headers for a request.
-  Map<String, String> _buildHeaders({
+  Future<Map<String, String>> _buildHeaders({
     required Uri uri,
     bool includeAuth = true,
     bool includeContentType = true,
     bool deviceEncryptSign = false,
     String? overrideProjectCode,
-  }) {
-    final deviceId = _storage.getEffectiveDeviceUuid();
-    final deviceInfo = _effectiveDeviceInfo;
+  }) async {
+    final userId = includeAuth ? _getRequestToken()?.userId : null;
+    final (deviceId, deviceInfo) = await _getDeviceIdentity();
     final timestampMs = DateTime.now().millisecondsSinceEpoch.toString();
     final projectCode = overrideProjectCode ?? _storage.getProjectCode();
     final streetCode = _storage.getStreetCode();
@@ -76,7 +108,10 @@ class ZhuzherApiClient {
     }
 
     if (includeAuth) {
-      final token = _storage.getTokenData();
+      final token = _getRequestToken();
+      if (userId != token?.userId) {
+        throw const ApiException(code: 401, message: '登录会话已更改');
+      }
       if (token != null && token.accessToken.isNotEmpty) {
         headers['Authorization'] = 'Bearer ${token.accessToken}';
       }
@@ -153,6 +188,20 @@ class ZhuzherApiClient {
     return map['result'] ?? map['data'];
   }
 
+  Future<http.Response> _get(
+    Uri uri, {
+    required Future<Map<String, String>> headers,
+  }) async =>
+      _httpClient.get(uri, headers: await headers).timeout(requestTimeout);
+
+  Future<http.Response> _post(
+    Uri uri, {
+    required Future<Map<String, String>> headers,
+    String? body,
+  }) async => _httpClient
+      .post(uri, headers: await headers, body: body)
+      .timeout(requestTimeout);
+
   /// §2.2 Send SMS verification code.
   Future<void> sendSmsCode({
     required String phone,
@@ -164,7 +213,7 @@ class ZhuzherApiClient {
       'mobile': encryptedMobile,
       'service': service,
     });
-    final response = await _httpClient.post(
+    final response = await _post(
       uri,
       headers: _buildHeaders(uri: uri, includeAuth: false),
       body: body,
@@ -184,7 +233,7 @@ class ZhuzherApiClient {
       'mobile': encryptedMobile,
       'captcha': captcha.trim(),
     });
-    final response = await _httpClient.post(
+    final response = await _post(
       uri,
       headers: _buildHeaders(uri: uri, includeAuth: false),
       body: body,
@@ -200,7 +249,7 @@ class ZhuzherApiClient {
   /// §2.4 Fetch legacy v1 Token using v3 Bearer token.
   Future<V1TokenDto> fetchV1Token() async {
     final uri = Uri.parse('$apiBaseUrl/p/v1token');
-    final response = await _httpClient.get(
+    final response = await _get(
       uri,
       headers: _buildHeaders(uri: uri, includeContentType: false),
     );
@@ -221,7 +270,7 @@ class ZhuzherApiClient {
       'grantType': 'refresh_token',
       'refreshToken': refreshToken,
     });
-    final response = await _httpClient.post(
+    final response = await _post(
       uri,
       headers: _buildHeaders(uri: uri, includeAuth: false),
       body: body,
@@ -238,7 +287,7 @@ class ZhuzherApiClient {
   Future<void> logout() async {
     final uri = Uri.parse('$apiBaseUrl/linksail/api/logout');
     try {
-      final response = await _httpClient.post(
+      final response = await _post(
         uri,
         headers: _buildHeaders(uri: uri),
       );
@@ -251,8 +300,7 @@ class ZhuzherApiClient {
   /// Appendix D.1 & Transaction [613]: Report device info with X-Sign to prevent 999001 risk control.
   Future<void> reportDeviceTrust(String userId) async {
     final uri = Uri.parse('$apiBaseUrl/jtouch/api/report/v2');
-    final deviceId = _storage.getEffectiveDeviceUuid();
-    final deviceInfo = _effectiveDeviceInfo;
+    final (deviceId, deviceInfo) = await _getDeviceIdentity();
     final body = jsonEncode({
       'push_type': 0,
       'app_type': 0,
@@ -265,7 +313,7 @@ class ZhuzherApiClient {
       'system_enable': 0,
       'model': deviceInfo.model,
     });
-    final response = await _httpClient.post(
+    final response = await _post(
       uri,
       headers: _buildHeaders(uri: uri, deviceEncryptSign: true),
       body: body,
@@ -276,7 +324,7 @@ class ZhuzherApiClient {
   /// Transaction [610]: Fetch main street code for `Zhuzher-Street-Code`.
   Future<String?> fetchMainStreetCode() async {
     final uri = Uri.parse('$apiBaseUrl/hermes/api/street/main');
-    final response = await _httpClient.get(
+    final response = await _get(
       uri,
       headers: _buildHeaders(uri: uri, includeContentType: false),
     );
@@ -291,7 +339,7 @@ class ZhuzherApiClient {
   /// §5.1 step 1: `GET /p/chaos/snare/api/zhuzher/user/detail`.
   Future<UserDetailDto> fetchUserDetail() async {
     final uri = Uri.parse('$chaosBaseUrl/snare/api/zhuzher/user/detail');
-    final response = await _httpClient.get(
+    final response = await _get(
       uri,
       headers: _buildHeaders(uri: uri, includeContentType: false),
     );
@@ -306,7 +354,7 @@ class ZhuzherApiClient {
   /// §5.1 step 2: `GET /p/chaos/snare/api/zhuzher/project/houses/{projectCode}`.
   Future<List<HouseDto>> fetchProjectHouses(String projectCode) async {
     final uri = Uri.parse('$chaosBaseUrl/snare/api/zhuzher/project/houses/$projectCode');
-    final response = await _httpClient.get(
+    final response = await _get(
       uri,
       headers: _buildHeaders(
         uri: uri,
@@ -339,7 +387,7 @@ class ZhuzherApiClient {
         'projectCode': projectCode,
       },
     ]);
-    final response = await _httpClient.post(
+    final response = await _post(
       uri,
       headers: _buildHeaders(uri: uri, overrideProjectCode: projectCode),
       body: body,
@@ -358,7 +406,7 @@ class ZhuzherApiClient {
   /// §5.1 step 4: `GET /p/chaos/fd/api/entrance/v1/devices?type=yunding`.
   Future<List<YdDeviceDto>> fetchYundingDevices({String? projectCode}) async {
     final uri = Uri.parse('$chaosBaseUrl/fd/api/entrance/v1/devices?type=yunding');
-    final response = await _httpClient.get(
+    final response = await _get(
       uri,
       headers: _buildHeaders(
         uri: uri,
@@ -383,7 +431,7 @@ class ZhuzherApiClient {
   /// §5.1 step 6 & §5.8: `GET /p/chaos/flowersea/app/config?type=podConfig`.
   Future<PodConfigDto> fetchPodConfig({String? projectCode}) async {
     final uri = Uri.parse('$chaosBaseUrl/flowersea/app/config?type=podConfig');
-    final response = await _httpClient.get(
+    final response = await _get(
       uri,
       headers: _buildHeaders(
         uri: uri,
@@ -402,7 +450,7 @@ class ZhuzherApiClient {
   /// §5.8 Old YMT QR code: `GET /p/chaos/chaos/api/ymt/v1/user`.
   Future<YmtQrDto> fetchYmtQrCode({String? projectCode}) async {
     final uri = Uri.parse('$chaosBaseUrl/chaos/api/ymt/v1/user');
-    final response = await _httpClient.get(
+    final response = await _get(
       uri,
       headers: _buildHeaders(
         uri: uri,
@@ -428,7 +476,7 @@ class ZhuzherApiClient {
       'projectCode': projectCode,
       'houseCode': houseCode,
     });
-    final response = await _httpClient.post(
+    final response = await _post(
       uri,
       headers: _buildHeaders(uri: uri, overrideProjectCode: projectCode),
       body: body,
@@ -461,7 +509,7 @@ class ZhuzherApiClient {
     final uri = Uri.parse(
       '$acsBaseUrl/appi/busi/reserve/getAuthList?sign=$sign&timestamp=$timestampSec',
     );
-    final response = await _httpClient.post(
+    final response = await _post(
       uri,
       headers: _buildHeaders(uri: uri, overrideProjectCode: projectCode),
       body: bodyStr,
@@ -489,7 +537,7 @@ class ZhuzherApiClient {
       'status': status,
     });
     try {
-      final response = await _httpClient.post(
+      final response = await _post(
         uri,
         headers: _buildHeaders(uri: uri),
         body: body,
@@ -505,7 +553,7 @@ class ZhuzherApiClient {
     await reportEasygoStage(way: 2, status: 2);
     final uri = Uri.parse('$chaosBaseUrl/fd/api/entrance/v1/easygo/open');
     final body = jsonEncode({'device_code': deviceCode});
-    final response = await _httpClient.post(
+    final response = await _post(
       uri,
       headers: _buildHeaders(uri: uri),
       body: body,
@@ -557,7 +605,7 @@ class ZhuzherApiClient {
       '&mchId=${ZhuzherCrypto.acsMchId}',
     );
 
-    final response = await _httpClient.post(
+    final response = await _post(
       uri,
       headers: _buildHeaders(uri: uri, overrideProjectCode: projectCode),
       body: bodyStr,
@@ -571,7 +619,7 @@ class ZhuzherApiClient {
     final uri = Uri.parse(
       '$chaosBaseUrl/fd/api/entrance/v1/open_access_control?uuid=${Uri.encodeQueryComponent(uuid)}',
     );
-    final response = await _httpClient.get(
+    final response = await _get(
       uri,
       headers: _buildHeaders(uri: uri, includeContentType: false),
     );

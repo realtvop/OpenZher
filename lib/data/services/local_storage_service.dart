@@ -32,6 +32,19 @@ class LocalStorageService {
   static const Duration accessMetadataMaxAge = Duration(days: 7);
 
   final SharedPreferences _prefs;
+  final _tokenData = _JsonPreference(TokenDataDto.fromJson);
+  final _v1TokenData = _JsonPreference(V1TokenDto.fromJson);
+  final _cloudSyncConfig = _JsonPreference((json) {
+    final config = CloudSyncConfig.fromJson(json);
+    return config.normalizedBaseUri != null &&
+            CloudSyncConfig.validateSecret(config.secret) == null
+        ? config
+        : null;
+  });
+  final _sharedDeviceProfile = _JsonPreference((json) {
+    final profile = SharedDeviceProfile.fromJson(json);
+    return profile.isValid ? profile : null;
+  });
 
   LocalStorageService(this._prefs);
 
@@ -53,21 +66,8 @@ class LocalStorageService {
     return generated;
   }
 
-  CloudSyncConfig? getCloudSyncConfig() {
-    try {
-      final raw = _prefs.getString(_keyCloudSyncConfig);
-      if (raw == null) return null;
-      final config = CloudSyncConfig.fromJson(
-        jsonDecode(raw) as Map<String, dynamic>,
-      );
-      return config.normalizedBaseUri != null &&
-              CloudSyncConfig.validateSecret(config.secret) == null
-          ? config
-          : null;
-    } catch (_) {
-      return null;
-    }
-  }
+  CloudSyncConfig? getCloudSyncConfig() =>
+      _cloudSyncConfig.read(_prefs.get(_keyCloudSyncConfig));
 
   Future<void> saveCloudSyncConfig(CloudSyncConfig config) =>
       _writeCloudPreferences({_keyCloudSyncConfig: jsonEncode(config.toJson())});
@@ -75,18 +75,8 @@ class LocalStorageService {
   Future<void> clearCloudSyncConfig() =>
       _writeCloudPreferences({_keyCloudSyncConfig: null});
 
-  SharedDeviceProfile? getSharedDeviceProfile() {
-    try {
-      final raw = _prefs.getString(_keySharedDeviceProfile);
-      if (raw == null) return null;
-      final profile = SharedDeviceProfile.fromJson(
-        jsonDecode(raw) as Map<String, dynamic>,
-      );
-      return profile.isValid ? profile : null;
-    } catch (_) {
-      return null;
-    }
-  }
+  SharedDeviceProfile? getSharedDeviceProfile() =>
+      _sharedDeviceProfile.read(_prefs.get(_keySharedDeviceProfile));
 
   Future<void> saveSharedDeviceProfile(SharedDeviceProfile profile) =>
       _writeCloudPreferences({
@@ -156,31 +146,13 @@ class LocalStorageService {
     }
   }
 
-  TokenDataDto? getTokenData() {
-    final raw = _prefs.getString(_keyUserToken);
-    if (raw == null || raw.isEmpty) return null;
-    try {
-      final map = jsonDecode(raw) as Map<String, dynamic>;
-      return TokenDataDto.fromJson(map);
-    } catch (_) {
-      return null;
-    }
-  }
+  TokenDataDto? getTokenData() => _tokenData.read(_prefs.get(_keyUserToken));
 
   Future<void> saveTokenData(TokenDataDto token) async {
     await _prefs.setString(_keyUserToken, jsonEncode(token.toJson()));
   }
 
-  V1TokenDto? getV1TokenData() {
-    final raw = _prefs.getString(_keyV1Token);
-    if (raw == null || raw.isEmpty) return null;
-    try {
-      final map = jsonDecode(raw) as Map<String, dynamic>;
-      return V1TokenDto.fromJson(map);
-    } catch (_) {
-      return null;
-    }
-  }
+  V1TokenDto? getV1TokenData() => _v1TokenData.read(_prefs.get(_keyV1Token));
 
   Future<void> saveV1TokenData(V1TokenDto token) async {
     await _prefs.setString(_keyV1Token, jsonEncode(token.toJson()));
@@ -308,6 +280,7 @@ class LocalStorageService {
   /// Saves access metadata after a dashboard refresh.
   Future<void> saveAccessMetadata({
     required HouseInfo currentHouse,
+    HouseInfo? mainHouse,
     required List<HouseInfo> houses,
     required List<AccessDevice> devices,
     required PodConfigDto podConfig,
@@ -322,6 +295,7 @@ class LocalStorageService {
       userId: userId,
       cachedAt: (cachedAt ?? DateTime.now()).toUtc(),
       currentHouse: currentHouse,
+      mainHouse: mainHouse,
       houses: houses,
       devices: devices,
       podConfig: podConfig,
@@ -385,14 +359,40 @@ class LocalStorageService {
   /// preferences, and account-scoped auto-unlock settings for a later login.
   Future<void> clearSession() async {
     final projectCode = getProjectCode();
-    await _prefs.remove(_keyUserToken);
-    await _prefs.remove(_keyV1Token);
-    await _prefs.remove(_keyProjectCode);
-    await _prefs.remove(_keyStreetCode);
-    await _prefs.remove(_keyCookies);
-    await _prefs.remove(_keyAccessMetadata);
-    if (projectCode.isNotEmpty) {
-      await _prefs.remove('$_prefixQrCode$projectCode');
+    await Future.wait([
+      _prefs.remove(_keyUserToken),
+      _prefs.remove(_keyV1Token),
+      _prefs.remove(_keyProjectCode),
+      _prefs.remove(_keyStreetCode),
+      _prefs.remove(_keyCookies),
+      _prefs.remove(_keyAccessMetadata),
+      if (projectCode.isNotEmpty) _prefs.remove('$_prefixQrCode$projectCode'),
+    ]);
+  }
+}
+
+/// Memoizes the decoded value against SharedPreferences' in-memory value.
+/// Writes, removals, and transaction rollbacks all change that value directly.
+class _JsonPreference<T> {
+  final T? Function(Map<String, dynamic>) _decode;
+  String? _raw;
+  T? _value;
+
+  _JsonPreference(this._decode);
+
+  T? read(Object? value) {
+    final raw = value is String && value.isNotEmpty ? value : null;
+    if (_raw == raw) return _value;
+
+    _raw = raw;
+    _value = null;
+    if (raw != null) {
+      try {
+        _value = _decode(jsonDecode(raw) as Map<String, dynamic>);
+      } catch (_) {
+        // Ignore malformed preferences.
+      }
     }
+    return _value;
   }
 }

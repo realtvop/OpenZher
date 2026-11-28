@@ -11,6 +11,7 @@ class AuthRepository {
 
   UserSession? _currentSession;
   Future<void> _sessionOperation = Future.value();
+  Future<UserSession?>? _sessionRefresh;
 
   AuthRepository({
     required ZhuzherApiClient apiClient,
@@ -58,43 +59,46 @@ class AuthRepository {
   }
 
   /// Refreshes the current session only when it is close to expiry.
-  Future<UserSession?> refreshSessionIfNeeded() => _runSessionOperation(() {
-    if (isCloudSyncMode) return _refreshCloudSessionIfNeeded();
-    return _refreshLocalSessionIfNeeded();
-  });
+  Future<UserSession?> refreshSessionIfNeeded() {
+    return _sessionRefresh ??=
+        _runSessionOperation(() async {
+          try {
+            final refreshed = isCloudSyncMode
+                ? await _refreshCloudSessionIfNeeded()
+                : await _refreshLocalSessionIfNeeded();
+            if (refreshed != null &&
+                !refreshed.isExpired &&
+                refreshed.accessToken.isNotEmpty) {
+              return refreshed;
+            }
+          } catch (_) {
+            final session = _currentSession;
+            if (session != null && !session.isExpired) return session;
+          }
+
+          if (_currentSession != null) await _clearLocalSession();
+          return null;
+        }).whenComplete(() {
+          _sessionRefresh = null;
+        });
+  }
 
   Future<UserSession?> _refreshLocalSessionIfNeeded() async {
     final session = _currentSession;
     if (session == null || !session.shouldRefresh) return session;
+    if (session.refreshToken.isEmpty) return session;
 
-    if (session.refreshToken.isNotEmpty) {
-      try {
-        final refreshed = await _apiClient.refreshAccessToken(
-          session.refreshToken,
-        );
-        await _storage.saveTokenData(refreshed);
-        final v1Token = _storage.getV1TokenData();
-        final refreshedSession = refreshed.toDomain(
-          v1AccessToken: v1Token?.accessToken,
-          mobile: _storage.getUserMobile(),
-          nickname: _storage.getUserNickname(),
-        );
-        _currentSession = refreshedSession;
-        return refreshedSession;
-      } catch (_) {
-        if (session.isExpired) {
-          await _storage.clearSession();
-          _currentSession = null;
-          return null;
-        }
-      }
-    } else if (session.isExpired) {
-      await _storage.clearSession();
-      _currentSession = null;
+    final refreshed = await _apiClient.refreshAccessToken(session.refreshToken);
+    final refreshedSession = refreshed.toDomain(
+      v1AccessToken: _storage.getV1TokenData()?.accessToken,
+      mobile: _storage.getUserMobile(),
+      nickname: _storage.getUserNickname(),
+    );
+    if (refreshedSession.isExpired || refreshedSession.accessToken.isEmpty) {
       return null;
     }
-
-    return session;
+    await _storage.saveTokenData(refreshed);
+    return _currentSession = refreshedSession;
   }
 
   /// §2.2 Send SMS verification code.
@@ -171,10 +175,10 @@ class AuthRepository {
   }) => _runSessionOperation(() async {
     final config = _validatedConfig(workerUrl, secret);
     final previousUserId = _storage.getTokenData()?.userId;
-    final deviceInfo = _apiClient.localDeviceInfo;
     await _storage.clearSharedDeviceProfile();
     try {
       final session = await _login(phone: phone, smsCode: smsCode);
+      final deviceInfo = await _apiClient.loadLocalDeviceInfo();
       final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
       final snapshot = CloudSessionSnapshot(
         version: 0,
@@ -332,6 +336,15 @@ class AuthRepository {
     );
   }
 
+  Future<void> _clearLocalSession() async {
+    _currentSession = null;
+    try {
+      await _storage.clearSession();
+    } finally {
+      _apiClient.reloadCookiesFromStorage();
+    }
+  }
+
   Future<void> _clearCloudSession() async {
     await _storage.clearCloudSyncState();
     _apiClient.reloadCookiesFromStorage();
@@ -344,9 +357,7 @@ class AuthRepository {
         final config = cloudSyncConfig;
         if (config == null) {
           await _apiClient.logout();
-          await _storage.clearSession();
-          _apiClient.reloadCookiesFromStorage();
-          _currentSession = null;
+          await _clearLocalSession();
           return;
         }
         if (scope == CloudLogoutScope.clearCloudAndLogout) {

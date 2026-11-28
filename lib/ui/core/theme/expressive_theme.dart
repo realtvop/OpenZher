@@ -7,11 +7,12 @@ class ExpressiveTheme {
 
   static const Color seedColor = Color(0xFF2E5A44);
 
-  static M3EThemeData lightData() {
-    return M3EThemeData.light(seedColor: seedColor);
-  }
+  static final _lightData = M3EThemeData.light(seedColor: seedColor);
+  static final _darkData = _lightData.deriveDarkTemplate();
 
-  static M3EThemeData darkData() {
-    return M3EThemeData.dark(seedColor: seedColor);
-  }
+  static M3EThemeData lightData() => _lightData;
+  static M3EThemeData darkData() => _darkData;
+
+  static final ThemeData lightTheme = _lightData.toThemeData();
+  static final ThemeData darkTheme = _darkData.toThemeData();
 }

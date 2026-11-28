@@ -109,10 +109,12 @@ void main() {
           ),
         },
       );
+      final dashboard = Completer<void>();
       final repository = _FakeAccessRepository(
         apiClient: dependencies.apiClient,
         storage: dependencies.storage,
         settings: settings,
+        dashboardReady: dashboard.future,
         snapshot: const AccessDashboardSnapshot(
           currentHouse: house,
           houses: [house],
@@ -139,6 +141,8 @@ void main() {
       expect(repository.openedPriority, AutoUnlockPriority.bluetoothFirst);
       expect(result?.isSuccess, isTrue);
       expect(result?.message, contains('自动解锁'));
+      expect(viewModel.isLoadingDashboard, isTrue);
+      dashboard.complete();
     },
   );
 
@@ -426,6 +430,7 @@ class _FakeLocationProvider implements LocationProvider {
 class _FakeAccessRepository extends AccessRepository {
   final AutoUnlockSettings settings;
   final AccessDashboardSnapshot snapshot;
+  final Future<void>? dashboardReady;
   AccessDevice? openedDevice;
   AutoUnlockPriority? openedPriority;
 
@@ -434,6 +439,7 @@ class _FakeAccessRepository extends AccessRepository {
     required super.storage,
     required this.settings,
     required this.snapshot,
+    this.dashboardReady,
   }) : super(bleService: BleDoorService());
 
   @override
@@ -453,9 +459,22 @@ class _FakeAccessRepository extends AccessRepository {
   Future<AccessDashboardSnapshot> loadDashboard({
     HouseInfo? selectedHouse,
     void Function(HouseInfo house, PodConfigDto config)? onQrContextReady,
+    DashboardQrRefresh? onQrRefreshReady,
   }) async {
+    await dashboardReady;
     onQrContextReady?.call(snapshot.currentHouse, snapshot.podConfig);
+    provideDashboardQr(onQrRefreshReady);
     return snapshot;
+  }
+
+  void provideDashboardQr(DashboardQrRefresh? onQrRefreshReady) {
+    final house = snapshot.currentHouse;
+    final config = snapshot.podConfig;
+    onQrRefreshReady?.call(
+      house,
+      config,
+      () => refreshQrPass(house: house, podConfig: config),
+    );
   }
 
   @override
@@ -499,6 +518,7 @@ class _FakeAccessRepository extends AccessRepository {
 class _PendingAccessRepository extends _FakeAccessRepository {
   final Completer<AccessDashboardSnapshot> _dashboard = Completer();
   void Function(HouseInfo, PodConfigDto)? _onQrContextReady;
+  DashboardQrRefresh? _onQrRefreshReady;
 
   _PendingAccessRepository({
     required super.apiClient,
@@ -513,13 +533,17 @@ class _PendingAccessRepository extends _FakeAccessRepository {
   Future<AccessDashboardSnapshot> loadDashboard({
     HouseInfo? selectedHouse,
     void Function(HouseInfo house, PodConfigDto config)? onQrContextReady,
+    DashboardQrRefresh? onQrRefreshReady,
   }) {
     _onQrContextReady = onQrContextReady;
+    _onQrRefreshReady = onQrRefreshReady;
     return _dashboard.future;
   }
 
-  void provideQrContext() =>
-      _onQrContextReady?.call(snapshot.currentHouse, snapshot.podConfig);
+  void provideQrContext() {
+    _onQrContextReady?.call(snapshot.currentHouse, snapshot.podConfig);
+    provideDashboardQr(_onQrRefreshReady);
+  }
 
   void complete() => _dashboard.complete(snapshot);
 }

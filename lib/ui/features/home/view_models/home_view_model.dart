@@ -56,6 +56,8 @@ class HomeViewModel extends ChangeNotifier {
   final AuthRepository _authRepository;
   final LocationProvider _locationProvider;
   final AppUpdateService? _updateService;
+  final String? _sessionUserId;
+  AccessDashboardSnapshot? _cachedLaunchDashboard;
 
   HouseInfo? _currentHouse;
   List<HouseInfo> _houses = const [];
@@ -95,11 +97,20 @@ class HomeViewModel extends ChangeNotifier {
     required AuthRepository authRepository,
     required LocationProvider locationProvider,
     AppUpdateService? updateService,
-  })  : _accessRepository = accessRepository,
-        _authRepository = authRepository,
-        _locationProvider = locationProvider,
-        _updateService = updateService {
+  }) : _accessRepository = accessRepository,
+       _authRepository = authRepository,
+       _locationProvider = locationProvider,
+       _updateService = updateService,
+       _sessionUserId = authRepository.currentSession?.userId {
     _autoUnlockSettings = _accessRepository.getAutoUnlockSettings();
+    final cached = _accessRepository.getCachedDashboard();
+    _cachedLaunchDashboard = cached;
+    if (cached == null) {
+      _isLoadingDashboard = true;
+    } else {
+      _applyDashboardSnapshot(cached);
+      _setQrContext(cached.currentHouse, cached.podConfig);
+    }
   }
 
   HouseInfo? get currentHouse => _currentHouse;
@@ -122,6 +133,8 @@ class HomeViewModel extends ChangeNotifier {
   DeviceLocation? get currentDeviceLocation => _currentDeviceLocation;
   AppVersion get currentAppVersion =>
       _updateService?.currentVersion ?? AppVersion.unknown;
+  Future<AppVersion> loadCurrentAppVersion() async =>
+      await _updateService?.loadCurrentVersion() ?? AppVersion.unknown;
   AppReleaseInfo? get availableUpdate => _availableUpdate;
   bool get isCheckingUpdate => _isCheckingUpdate;
   bool get isCloudSyncMode => _authRepository.isCloudSyncMode;
@@ -198,9 +211,9 @@ class HomeViewModel extends ChangeNotifier {
   OpenDoorResult? recentResultFor(String uniqueKey) =>
       _recentOpenResults[uniqueKey];
 
-  /// Immediately starts BLE scan and loads QR code + devices upon entering Home.
+  /// Starts BLE, launch auto-unlock, and the dashboard refresh after layout.
   Future<AutoUnlockLaunchResult?> initialize() async {
-    if (_hasInitialized) return null;
+    if (_hasInitialized || _isDisposed) return null;
     _hasInitialized = true;
 
     _blePeripheralsSub ??=
@@ -218,49 +231,39 @@ class HomeViewModel extends ChangeNotifier {
       notifyListeners();
     });
 
-    // 1. Restore access metadata synchronously so doors are immediately usable.
-    final cachedSnapshot = _accessRepository.getCachedDashboard();
-    if (cachedSnapshot != null) {
-      _applyDashboardSnapshot(cachedSnapshot);
-      _setQrContext(cachedSnapshot.currentHouse, cachedSnapshot.podConfig);
-      notifyListeners();
-    }
+    final cachedSnapshot = _cachedLaunchDashboard;
+    _cachedLaunchDashboard = null;
 
+    unawaited(triggerBleScan(clearPrevious: true));
     final launchLocationFuture = _autoUnlockSettings.enabled
         ? _readLaunchLocation()
         : null;
-
-    // 2. Start BLE scan immediately without waiting for network.
-    unawaited(triggerBleScan(clearPrevious: true));
-
-    // 3. Refresh cached metadata while location is resolved in parallel.
-    final dashboardFuture = loadAllData();
+    final dashboardFuture = _loadAllData();
     if (launchLocationFuture == null) {
       await dashboardFuture;
       return null;
     }
+
     final lookup = await launchLocationFuture;
+    if (_isDisposed) return null;
     if (lookup.error != null) {
-      await dashboardFuture;
+      unawaited(dashboardFuture);
       return AutoUnlockLaunchResult(
         isSuccess: false,
         message: '自动解锁未执行：${lookup.error}',
       );
     }
-    _currentDeviceLocation = lookup.location;
 
-    // A fresh cache lets auto-unlock proceed without waiting for a slow or
-    // unavailable dashboard refresh. With no cache, wait for the first load.
     if (cachedSnapshot != null) {
-      final result = await _attemptAutoUnlock(
+      unawaited(dashboardFuture);
+      return _attemptAutoUnlock(
         lookup.location!,
         devices: cachedSnapshot.devices,
         house: cachedSnapshot.currentHouse,
       );
-      await dashboardFuture;
-      return result;
     }
     await dashboardFuture;
+    if (_isDisposed) return null;
     return _attemptAutoUnlock(lookup.location!);
   }
 
@@ -330,7 +333,21 @@ class HomeViewModel extends ChangeNotifier {
     );
   }
 
-  Future<void> loadAllData({HouseInfo? selectedHouse}) async {
+  Future<bool> _canLoadAuthenticatedData() async {
+    var session = _authRepository.currentSession;
+    if (session?.isExpired == true) {
+      session = await _authRepository.refreshSessionIfNeeded();
+    }
+    return !_isDisposed &&
+        session?.userId == _sessionUserId &&
+        session?.isExpired != true;
+  }
+
+  Future<void> loadAllData({HouseInfo? selectedHouse}) =>
+      _loadAllData(selectedHouse: selectedHouse ?? _currentHouse);
+
+  Future<void> _loadAllData({HouseInfo? selectedHouse}) async {
+    if (_isDisposed) return;
     final loadId = ++_dashboardLoadId;
     bool isCurrentLoad() => !_isDisposed && loadId == _dashboardLoadId;
     _isLoadingDashboard = true;
@@ -338,12 +355,13 @@ class HomeViewModel extends ChangeNotifier {
     notifyListeners();
 
     try {
+      if (!await _canLoadAuthenticatedData() || !isCurrentLoad()) return;
       final snapshot = await _accessRepository.loadDashboard(
-        selectedHouse: selectedHouse ?? _currentHouse,
-        onQrContextReady: (house, config) {
+        selectedHouse: selectedHouse,
+        onQrRefreshReady: (house, config, refresh) {
           if (!isCurrentLoad()) return;
           _setQrContext(house, config);
-          unawaited(refreshQrCode());
+          unawaited(_refreshQrCode(refresh));
         },
       );
       if (isCurrentLoad()) _applyDashboardSnapshot(snapshot);
@@ -374,13 +392,17 @@ class HomeViewModel extends ChangeNotifier {
         _podConfig.usesNewEncryptInfoQr != config.usesNewEncryptInfoQr) {
       _qrRefreshId++;
       _isRefreshingQr = false;
-      _qrPass = _accessRepository.getCachedQrPass(house.projectCode);
+      _qrPass = _qrHouse?.projectCode == house.projectCode
+          ? null
+          : _accessRepository.getCachedQrPass(house.projectCode);
     }
     _qrHouse = house;
     _podConfig = config;
   }
 
-  Future<void> refreshQrCode() async {
+  Future<void> refreshQrCode() => _refreshQrCode();
+
+  Future<void> _refreshQrCode([Future<QrPass> Function()? refresh]) async {
     final house = _qrHouse;
     if (_isDisposed || house == null || _isRefreshingQr) return;
 
@@ -390,10 +412,13 @@ class HomeViewModel extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final qrPass = await _accessRepository.refreshQrPass(
-        house: house,
-        podConfig: _podConfig,
-      );
+      if (!await _canLoadAuthenticatedData() || !isCurrentRefresh()) return;
+      final qrPass =
+          await (refresh?.call() ??
+              _accessRepository.refreshQrPass(
+                house: house,
+                podConfig: _podConfig,
+              ));
       if (isCurrentRefresh()) _qrPass = qrPass;
     } catch (e) {
       // Keep cached QR pass if available, or surface error if none

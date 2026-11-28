@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_app/data/crypto/zhuzher_crypto.dart';
@@ -12,12 +13,15 @@ import 'package:flutter_app/data/services/local_storage_service.dart';
 import 'package:flutter_app/domain/models/access_device.dart';
 import 'package:flutter_app/domain/models/auto_unlock_settings.dart';
 import 'package:flutter_app/domain/models/cloud_sync.dart';
+import 'package:flutter_app/domain/models/house_info.dart';
 import 'package:flutter_app/domain/models/user_session.dart';
 import 'package:flutter_app/main.dart';
 import 'package:flutter_app/ui/core/theme/expressive_theme.dart';
 import 'package:flutter_app/ui/features/auth/view_models/login_view_model.dart';
 import 'package:flutter_app/ui/features/auth/views/login_screen.dart';
+import 'package:flutter_app/ui/features/home/views/home_screen.dart';
 import 'package:flutter_app/ui/features/home/views/widgets/device_tile.dart';
+import 'package:flutter_app/ui/features/home/views/widgets/qr_pass_card.dart';
 import 'package:flutter_app/ui/features/home/views/widgets/quick_device_list.dart';
 import 'package:flutter_app/ui/features/settings/views/settings_screen.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -133,53 +137,130 @@ void main() {
     });
   });
 
-  testWidgets('expired session displays a screen while refresh is pending', (
-    tester,
-  ) async {
-    SharedPreferences.setMockInitialValues({});
-    final storage = await LocalStorageService.create();
-    await storage.saveTokenData(
-      const TokenDataDto(
-        accessToken: 'expired-token',
-        refreshToken: 'refresh-token',
-        expires: 1,
-        expiresIn: 3600,
-        userId: 'USER-1',
-      ),
-    );
-    final response = Completer<http.Response>();
-    final client = MockClient((request) {
-      expect(request.url.path, '/auth/v3/external/oauth/accessToken');
-      return response.future;
-    });
-    addTearDown(client.close);
-    final apiClient = ZhuzherApiClient(
-      storage: storage,
-      deviceInfo: const DeviceInfo(model: 'Test', osVersion: '1'),
-      httpClient: client,
-    );
-    final authRepository = AuthRepository(apiClient: apiClient, storage: storage);
-    await tester.pumpWidget(
-      ZhuzherApp(
-        storage: storage,
-        authRepository: authRepository,
-        accessRepository: AccessRepository(
-          apiClient: apiClient,
+  for (final refreshSucceeds in [true, false]) {
+    testWidgets(
+      refreshSucceeds
+          ? 'expired session shows cached Home and resumes requests after refresh'
+          : 'expired session shows cached Home and opens Login after failed refresh',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final storage = await LocalStorageService.create();
+        await storage.saveTokenData(
+          const TokenDataDto(
+            accessToken: 'expired-token',
+            refreshToken: 'refresh-token',
+            expires: 1,
+            expiresIn: 3600,
+            userId: 'USER-1',
+          ),
+        );
+        const house = HouseInfo(
+          houseCode: 'HOUSE-1',
+          houseName: '测试房屋',
+          buildingCode: 'BUILDING-1',
+          buildingName: '测试楼栋',
+          projectCode: 'PROJECT-1',
+          projectName: '测试社区',
+          streetCode: 'STREET-1',
+        );
+        const door = AccessDevice(
+          uniqueKey: 'easygo:DOOR-1',
+          id: 'DOOR-1',
+          code: 'DOOR-1',
+          name: '缓存门禁',
+          vendor: DeviceVendorType.easygo,
+          supportsBluetooth: true,
+          supportsRemote: true,
+        );
+        await storage.saveAccessMetadata(
+          currentHouse: house,
+          houses: [house],
+          devices: [door],
+          podConfig: const PodConfigDto(),
+          userMobile: '13800138000',
+          userDisplayName: 'User',
+        );
+        await storage.saveFavoriteDeviceKeys(house.projectCode, {door.uniqueKey});
+        await storage.saveCachedQrCode(house.projectCode, 'zze://cached');
+        const refreshPath = '/auth/v3/external/oauth/accessToken';
+        final requests = <http.Request>[];
+        final response = Completer<http.Response>();
+        final client = MockClient((request) {
+          requests.add(request);
+          if (request.url.path == refreshPath) return response.future;
+          return Future.value(http.Response('{"code":200,"result":{}}', 200));
+        });
+        addTearDown(client.close);
+        final apiClient = ZhuzherApiClient(
           storage: storage,
-          bleService: BleDoorService(),
-        ),
-        initialSession: authRepository.restoreCachedSession(),
-      ),
+          deviceInfo: const DeviceInfo(model: 'Test', osVersion: '1'),
+          httpClient: client,
+        );
+        final authRepository = AuthRepository(apiClient: apiClient, storage: storage);
+        await tester.pumpWidget(
+          ZhuzherApp(
+            storage: storage,
+            authRepository: authRepository,
+            accessRepository: AccessRepository(
+              apiClient: apiClient,
+              storage: storage,
+              bleService: _StartupBleDoorService(),
+            ),
+            initialSession: authRepository.restoreCachedSession(),
+          ),
+        );
+
+        expect(find.byType(HomeScreen), findsOneWidget);
+        expect(find.text('缓存门禁'), findsWidgets);
+        expect(
+          tester.widget<QrPassCard>(find.byType(QrPassCard)).qrPass?.isFromCache,
+          isTrue,
+        );
+        expect(find.text('登录'), findsNothing);
+
+        await tester.pump();
+        expect(requests.single.url.path, refreshPath);
+        expect(requests.single.headers['authorization'], isNull);
+
+        response.complete(
+          refreshSucceeds
+              ? http.Response(
+                  jsonEncode({
+                    'code': 200,
+                    'result': const TokenDataDto(
+                      accessToken: 'refreshed-token',
+                      refreshToken: 'refresh-token',
+                      expires: 2000000000,
+                      expiresIn: 3600,
+                      userId: 'USER-1',
+                    ).toJson(),
+                  }),
+                  200,
+                )
+              : http.Response('', 401),
+        );
+        await tester.pumpAndSettle();
+        if (refreshSucceeds) {
+          expect(find.byType(HomeScreen), findsOneWidget);
+          expect(storage.getTokenData()?.accessToken, 'refreshed-token');
+          final protectedRequests = requests.skip(1);
+          expect(
+            protectedRequests.map((request) => request.url.path),
+            contains('/p/chaos/snare/api/zhuzher/user/detail'),
+          );
+          expect(
+            protectedRequests.map((request) => request.headers['authorization']),
+            everyElement('Bearer refreshed-token'),
+          );
+        } else {
+          expect(find.byType(HomeScreen), findsNothing);
+          expect(find.text('登录'), findsOneWidget);
+          expect(storage.getTokenData(), isNull);
+          expect(requests, hasLength(1));
+        }
+      },
     );
-
-    expect(find.text('正在恢复会话…'), findsOneWidget);
-    expect(find.text('登录'), findsNothing);
-
-    response.complete(http.Response('', 401));
-    await tester.pumpAndSettle();
-    expect(find.text('正在恢复会话…'), findsNothing);
-    expect(find.text('登录'), findsOneWidget);
-  });
+  }
 
   testWidgets('LoginScreen renders Material 3 Expressive login form', (
     tester,
@@ -1006,6 +1087,17 @@ void main() {
       expect(loggedOutCount, equals(2));
     },
   );
+}
+
+class _StartupBleDoorService extends BleDoorService {
+  @override
+  Future<void> startScan({
+    Duration timeout = const Duration(seconds: 6),
+    bool clearPrevious = false,
+  }) async {}
+
+  @override
+  Future<void> stopScan() async {}
 }
 
 class _FakeCloudAuthRepository extends AuthRepository {

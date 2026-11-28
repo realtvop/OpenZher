@@ -55,12 +55,14 @@ class GeolocatorLocationService implements LocationProvider {
   Future<DeviceLocation> getCurrentLocation() async {
     try {
       await ensurePermission();
-      final position = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 12),
-        ),
-      );
+      final position =
+          await _readRecentPosition() ??
+          await Geolocator.getCurrentPosition(
+            locationSettings: const LocationSettings(
+              accuracy: LocationAccuracy.high,
+              timeLimit: Duration(seconds: 12),
+            ),
+          );
       return DeviceLocation(
         latitude: position.latitude,
         longitude: position.longitude,
@@ -71,5 +73,22 @@ class GeolocatorLocationService implements LocationProvider {
     } catch (error) {
       throw AppLocationException('无法获取当前位置：$error');
     }
+  }
+
+  Future<Position?> _readRecentPosition() async {
+    try {
+      final position = await Geolocator.getLastKnownPosition();
+      if (position == null) return null;
+
+      final age = DateTime.now().difference(position.timestamp);
+      if (!age.isNegative &&
+          age <= const Duration(seconds: 30) &&
+          position.accuracy <= 30) {
+        return position;
+      }
+    } catch (_) {
+      // A cached fix may be unavailable on this platform.
+    }
+    return null;
   }
 }

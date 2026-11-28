@@ -10,6 +10,7 @@ class AccessMetadataCache {
   final String userId;
   final DateTime cachedAt;
   final HouseInfo currentHouse;
+  final HouseInfo? mainHouse;
   final List<HouseInfo> houses;
   final List<AccessDevice> devices;
   final PodConfigDto podConfig;
@@ -20,6 +21,7 @@ class AccessMetadataCache {
     required this.userId,
     required this.cachedAt,
     required this.currentHouse,
+    this.mainHouse,
     required this.houses,
     required this.devices,
     required this.podConfig,
@@ -46,6 +48,9 @@ class AccessMetadataCache {
         isUtc: true,
       ),
       currentHouse: _houseFromJson(_stringMap(json['currentHouse'])),
+      mainHouse: json['mainHouse'] is Map
+          ? _houseFromJson(_stringMap(json['mainHouse']))
+          : null,
       houses: rawHouses
           .map((value) => _houseFromJson(_stringMap(value)))
           .toList(growable: false),
@@ -64,6 +69,7 @@ class AccessMetadataCache {
       'userId': userId,
       'cachedAt': cachedAt.toUtc().millisecondsSinceEpoch,
       'currentHouse': _houseToJson(currentHouse),
+      if (mainHouse case final house?) 'mainHouse': _houseToJson(house),
       'houses': houses.map(_houseToJson).toList(growable: false),
       'devices': devices.map(_deviceToJson).toList(growable: false),
       'podConfig': {

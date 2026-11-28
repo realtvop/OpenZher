@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../../domain/models/app_update.dart';
+import 'app_info_service.dart';
 import 'local_storage_service.dart';
 
 /// Checks GitHub Releases for newer app versions with local throttling and
@@ -19,33 +20,53 @@ class AppUpdateService {
   static const Duration requestTimeout = Duration(seconds: 6);
 
   final LocalStorageService _storage;
-  final AppVersion currentVersion;
+  AppVersion _currentVersion;
+  final Future<AppVersion> Function()? _currentVersionLoader;
+  late final Future<AppVersion> _currentVersionFuture = _loadCurrentVersion();
   final http.Client _httpClient;
   final bool _ownsHttpClient;
   final DateTime Function() _clock;
 
   AppUpdateService({
     required LocalStorageService storage,
-    required this.currentVersion,
+    AppVersion? currentVersion,
+    Future<AppVersion> Function()? currentVersionLoader,
     http.Client? httpClient,
     DateTime Function()? clock,
   }) : _storage = storage,
+       _currentVersion = currentVersion ?? AppVersion.unknown,
+       _currentVersionLoader = currentVersion == null
+           ? currentVersionLoader ?? AppInfoService.load
+           : null,
        _httpClient = httpClient ?? http.Client(),
        _ownsHttpClient = httpClient == null,
        _clock = clock ?? DateTime.now;
 
+  AppVersion get currentVersion => _currentVersion;
+
+  Future<AppVersion> loadCurrentVersion() => _currentVersionFuture;
+
+  Future<AppVersion> _loadCurrentVersion() async {
+    try {
+      return _currentVersion =
+          await _currentVersionLoader?.call() ?? _currentVersion;
+    } catch (_) {
+      return AppVersion.unknown;
+    }
+  }
+
   /// Silently checks for a newer release, respecting the 24-hour cooldown and
   /// ignored release tag. Returns `null` on failure or when nothing applies.
   Future<AppReleaseInfo?> checkForUpdateSilently() async {
-    final currentSemantic = currentVersion.semanticVersion;
-    if (currentSemantic == null) return null;
-
     final now = _clock().toUtc();
     final lastCheckedAt = _storage.getUpdateLastCheckedAt();
     if (lastCheckedAt != null &&
         now.difference(lastCheckedAt) < autoCheckInterval) {
       return null;
     }
+
+    final currentSemantic = (await loadCurrentVersion()).semanticVersion;
+    if (currentSemantic == null) return null;
 
     final outcome = await _fetchLatestRelease();
     final release = outcome.release;
@@ -64,7 +85,7 @@ class AppUpdateService {
   /// Manually checks for updates, bypassing the 24-hour cooldown and ignored
   /// tag filter.
   Future<UpdateCheckResult> checkForUpdateManually() async {
-    final currentSemantic = currentVersion.semanticVersion;
+    final currentSemantic = (await loadCurrentVersion()).semanticVersion;
     if (currentSemantic == null) {
       return const UpdateCheckResult.failed('无法获取当前应用版本');
     }

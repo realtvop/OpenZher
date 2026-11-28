@@ -28,6 +28,20 @@ class AccessDashboardSnapshot {
   });
 }
 
+typedef DashboardQrRefresh = void Function(
+  HouseInfo house,
+  PodConfigDto config,
+  Future<QrPass> Function() refresh,
+);
+
+typedef _HouseRequests = ({
+  Future<List<HouseDto>> houses,
+  Future<PodConfigDto> podConfig,
+  Future<List<EasygoDeviceDto>> easygo,
+  Future<List<YdDeviceDto>> yunding,
+  Future<List<WrDeviceDto>> wanrui,
+});
+
 class AccessRepository {
   final ZhuzherApiClient _apiClient;
   final LocalStorageService _storage;
@@ -142,6 +156,7 @@ class AccessRepository {
   Future<AccessDashboardSnapshot> loadDashboard({
     HouseInfo? selectedHouse,
     void Function(HouseInfo house, PodConfigDto config)? onQrContextReady,
+    DashboardQrRefresh? onQrRefreshReady,
   }) async {
     final requestId = ++_dashboardRequestId;
     final userId = _storage.getTokenData()?.userId;
@@ -149,10 +164,43 @@ class AccessRepository {
         requestId == _dashboardRequestId &&
         userId == _storage.getTokenData()?.userId;
 
-    String streetCode = _storage.getStreetCode();
-    // A signed-in cold start already has the street code from the previous
-    // dashboard refresh. Only spend an extra network round trip when it is
-    // actually missing.
+    final cached = _storage.getCachedAccessMetadata();
+    var streetCode = _storage.getStreetCode();
+    final cachedHouseStreet = cached?.currentHouse.streetCode ?? '';
+    if (streetCode.isEmpty && cachedHouseStreet.isNotEmpty) {
+      streetCode = cachedHouseStreet;
+      unawaited(_ignorePersistenceFailure(_storage.saveStreetCode(streetCode)));
+    }
+    final cachedHouse = selectedHouse ?? cached?.currentHouse;
+    final cachedMobile = cached?.userMobile ?? '';
+    final cachedStreet = streetCode;
+    final useCachedContext =
+        cached != null &&
+        cachedHouse != null &&
+        cachedHouse.projectCode.isNotEmpty &&
+        cachedHouse.houseCode.isNotEmpty &&
+        cachedMobile.isNotEmpty &&
+        cachedStreet.isNotEmpty;
+
+    final warmUserDetail = useCachedContext
+        ? _apiClient.fetchUserDetail()
+        : null;
+    _HouseRequests? cachedRequests;
+    Future<QrPass>? cachedQrRequest;
+    if (useCachedContext) {
+      cachedRequests = _fetchHouseData(
+        cachedHouse,
+        cachedHouse.projectCode,
+        cachedMobile,
+      );
+      if (onQrRefreshReady != null &&
+          _sameHouse(cachedHouse, cached.currentHouse)) {
+        cachedQrRequest = _fetchQrPass(cachedHouse, cached.podConfig);
+        // The speculative request can fail before its context is validated.
+        cachedQrRequest.ignore();
+      }
+    }
+
     if (streetCode.isEmpty) {
       try {
         final fetchedStreet = await _apiClient.fetchMainStreetCode();
@@ -165,7 +213,7 @@ class AccessRepository {
     }
 
     if (!isCurrentRequest()) throw StateError('门禁加载已取消');
-    final userDetail = await _apiClient.fetchUserDetail();
+    final userDetail = await (warmUserDetail ?? _apiClient.fetchUserDetail());
     if (!isCurrentRequest()) throw StateError('门禁加载已取消');
     if (userDetail.mobile.isNotEmpty &&
         userDetail.mobile != _storage.getUserMobile()) {
@@ -200,8 +248,19 @@ class AccessRepository {
           projectName: '当前社区',
         );
 
-    final projectCode = selectedHouse?.projectCode.isNotEmpty == true
-        ? selectedHouse!.projectCode
+    // Keep a previously selected secondary house while the server's main
+    // house is unchanged. Older cache entries only contain the active house.
+    final cachedMainHouse = cached?.mainHouse;
+    final activeSelection =
+        selectedHouse ??
+        (cachedMainHouse != null &&
+                _sameHouse(cachedMainHouse, mainHouse) &&
+                !_sameHouse(cached!.currentHouse, cachedMainHouse)
+            ? cached.currentHouse
+            : null);
+    final requestHouse = activeSelection ?? mainHouse;
+    final projectCode = requestHouse.projectCode.isNotEmpty
+        ? requestHouse.projectCode
         : mainHouse.projectCode;
 
     if (projectCode.isNotEmpty && projectCode != _storage.getProjectCode()) {
@@ -210,70 +269,60 @@ class AccessRepository {
       );
     }
 
-    final requestHouse = selectedHouse ?? mainHouse;
-    final housesFuture = projectCode.isNotEmpty
-        ? _apiClient
-              .fetchProjectHouses(projectCode)
-              .catchError((_) => const <HouseDto>[])
-        : Future.value(const <HouseDto>[]);
-
-    // House metadata and every door source are independent once user detail is
-    // available. Starting them together removes another full network round.
-    final podConfigFuture = _apiClient
-        .fetchPodConfig(projectCode: requestHouse.projectCode)
-        .catchError((_) => const PodConfigDto());
-
-    final easygoFuture = (requestHouse.projectCode.isNotEmpty &&
-            requestHouse.houseCode.isNotEmpty)
-        ? _apiClient
-            .fetchEasygoDevices(
-              buildingCode: requestHouse.buildingCode,
-              houseCode: requestHouse.houseCode,
-              projectCode: requestHouse.projectCode,
-            )
-            .catchError((_) => const <EasygoDeviceDto>[])
-        : Future.value(const <EasygoDeviceDto>[]);
-
-    final yundingFuture = _apiClient
-        .fetchYundingDevices(projectCode: requestHouse.projectCode)
-        .catchError((_) => const <YdDeviceDto>[]);
-
+    final savedMobile = _storage.getUserMobile();
     final userMobile = userDetail.mobile.isNotEmpty
         ? userDetail.mobile
-        : _storage.getUserMobile();
+        : savedMobile.isNotEmpty
+        ? savedMobile
+        : cachedMobile;
+    final cachedContextMatches =
+        cachedRequests != null &&
+        _sameHouse(cachedHouse!, requestHouse) &&
+        cachedStreet == streetCode &&
+        cachedMobile == userMobile;
+    final requests = cachedContextMatches
+        ? cachedRequests
+        : _fetchHouseData(requestHouse, projectCode, userMobile);
 
-    final wrFuture = (requestHouse.projectCode.isNotEmpty &&
-            requestHouse.houseCode.isNotEmpty &&
-            userMobile.isNotEmpty)
-        ? _apiClient
-            .fetchAcsAuthList(
-              propertyCode: requestHouse.houseCode,
-              projectCode: requestHouse.projectCode,
-              userName: userMobile,
-            )
-            .catchError((_) => const <WrDeviceDto>[])
-        : Future.value(const <WrDeviceDto>[]);
-
-    final podConfig = await podConfigFuture;
-    if (selectedHouse != null && isCurrentRequest()) {
-      onQrContextReady?.call(selectedHouse, podConfig);
+    void provideQrContext(HouseInfo house, PodConfigDto config) {
+      if (!isCurrentRequest()) return;
+      onQrContextReady?.call(house, config);
+      final reuseQr =
+          cachedContextMatches &&
+          cachedQrRequest != null &&
+          _sameHouse(cachedHouse, house) &&
+          cached!.podConfig.usesNewEncryptInfoQr == config.usesNewEncryptInfoQr;
+      onQrRefreshReady?.call(
+        house,
+        config,
+        () {
+          if (!isCurrentRequest()) throw StateError('二维码刷新已取消');
+          return reuseQr
+              ? _refreshQrPass(house, config, prefetchedPass: cachedQrRequest)
+              : refreshQrPass(house: house, podConfig: config);
+        },
+      );
     }
-    final houseDtos = await housesFuture;
+
+    final podConfig = await requests.podConfig;
+    if (activeSelection != null) provideQrContext(activeSelection, podConfig);
+    final houseDtos = await requests.houses;
     final houses = houseDtos.isEmpty
         ? <HouseInfo>[mainHouse]
         : houseDtos.map((h) => h.toDomain(streetCode: streetCode)).toList();
     final activeHouse =
-        selectedHouse ??
+        activeSelection ??
         houses.firstWhere(
           (h) => h.houseCode == mainHouse.houseCode,
           orElse: () => houses.first,
         );
 
-    if (selectedHouse == null && isCurrentRequest()) {
-      onQrContextReady?.call(activeHouse, podConfig);
-    }
-    final (easygoDtos, yundingDtos, wrDtos) =
-        await (easygoFuture, yundingFuture, wrFuture).wait;
+    if (activeSelection == null) provideQrContext(activeHouse, podConfig);
+    final (easygoDtos, yundingDtos, wrDtos) = await (
+      requests.easygo,
+      requests.yunding,
+      requests.wanrui,
+    ).wait;
     if (!isCurrentRequest()) throw StateError('门禁加载已取消');
     _lastPodConfig = podConfig;
 
@@ -339,6 +388,7 @@ class AccessRepository {
       _ignorePersistenceFailure(
         _storage.saveAccessMetadata(
           currentHouse: snapshot.currentHouse,
+          mainHouse: mainHouse,
           houses: snapshot.houses,
           devices: snapshot.devices,
           podConfig: snapshot.podConfig,
@@ -349,6 +399,50 @@ class AccessRepository {
     );
 
     return snapshot;
+  }
+
+  bool _sameHouse(HouseInfo a, HouseInfo b) =>
+      a.houseCode == b.houseCode &&
+      a.projectCode == b.projectCode &&
+      a.buildingCode == b.buildingCode;
+
+  _HouseRequests _fetchHouseData(
+    HouseInfo house,
+    String projectCode,
+    String mobile,
+  ) {
+    final hasHouse = house.projectCode.isNotEmpty && house.houseCode.isNotEmpty;
+    return (
+      houses: projectCode.isNotEmpty
+          ? _apiClient
+                .fetchProjectHouses(projectCode)
+                .catchError((_) => const <HouseDto>[])
+          : Future.value(const <HouseDto>[]),
+      podConfig: _apiClient
+          .fetchPodConfig(projectCode: house.projectCode)
+          .catchError((_) => const PodConfigDto()),
+      easygo: hasHouse
+          ? _apiClient
+                .fetchEasygoDevices(
+                  buildingCode: house.buildingCode,
+                  houseCode: house.houseCode,
+                  projectCode: house.projectCode,
+                )
+                .catchError((_) => const <EasygoDeviceDto>[])
+          : Future.value(const <EasygoDeviceDto>[]),
+      yunding: _apiClient
+          .fetchYundingDevices(projectCode: house.projectCode)
+          .catchError((_) => const <YdDeviceDto>[]),
+      wanrui: hasHouse && mobile.isNotEmpty
+          ? _apiClient
+                .fetchAcsAuthList(
+                  propertyCode: house.houseCode,
+                  projectCode: house.projectCode,
+                  userName: mobile,
+                )
+                .catchError((_) => const <WrDeviceDto>[])
+          : Future.value(const <WrDeviceDto>[]),
+    );
   }
 
   Future<void> _ignorePersistenceFailure(Future<void> operation) async {
@@ -363,13 +457,29 @@ class AccessRepository {
   Future<QrPass> refreshQrPass({
     required HouseInfo house,
     PodConfigDto? podConfig,
+  }) => _refreshQrPass(house, podConfig ?? _lastPodConfig);
+
+  Future<QrPass> _refreshQrPass(
+    HouseInfo house,
+    PodConfigDto config, {
+    Future<QrPass>? prefetchedPass,
   }) async {
     final requestId = ++_qrRequestId;
     final userId = _storage.getTokenData()?.userId;
-    bool isCurrentRequest() =>
-        requestId == _qrRequestId && userId == _storage.getTokenData()?.userId;
+    final pass = await (prefetchedPass ?? _fetchQrPass(house, config));
+    if (requestId == _qrRequestId &&
+        userId == _storage.getTokenData()?.userId) {
+      if (pass.mode == QrPassMode.encryptInfoV2) {
+        _cachedEncryptInfo = (house: house, value: pass.payload);
+      }
+      if (pass.payload.isNotEmpty && house.projectCode.isNotEmpty) {
+        await _storage.saveCachedQrCode(house.projectCode, pass.payload);
+      }
+    }
+    return pass;
+  }
 
-    final config = podConfig ?? _lastPodConfig;
+  Future<QrPass> _fetchQrPass(HouseInfo house, PodConfigDto config) async {
     if (config.usesNewEncryptInfoQr &&
         house.projectCode.isNotEmpty &&
         house.houseCode.isNotEmpty) {
@@ -377,28 +487,19 @@ class AccessRepository {
         projectCode: house.projectCode,
         houseCode: house.houseCode,
       );
-      final encryptInfo = openInfo.computeEncryptInfo();
-      if (isCurrentRequest()) {
-        _cachedEncryptInfo = (house: house, value: encryptInfo);
-        await _storage.saveCachedQrCode(house.projectCode, encryptInfo);
-      }
       return QrPass(
-        payload: encryptInfo,
+        payload: openInfo.computeEncryptInfo(),
         mode: QrPassMode.encryptInfoV2,
         updatedAt: DateTime.now(),
       );
     }
 
     final ymt = await _apiClient.fetchYmtQrCode(projectCode: house.projectCode);
-    final payload = ymt.openDoorCode;
-    if (payload.isNotEmpty && house.projectCode.isNotEmpty && isCurrentRequest()) {
-      await _storage.saveCachedQrCode(house.projectCode, payload);
-    }
     final expiresAt = ymt.passcodeExpireTime > 0
         ? DateTime.fromMillisecondsSinceEpoch(ymt.passcodeExpireTime * 1000)
         : DateTime.now().add(const Duration(hours: 1));
     return QrPass(
-      payload: payload,
+      payload: ymt.openDoorCode,
       mode: QrPassMode.ymtV1,
       expiresAt: expiresAt,
       updatedAt: DateTime.now(),
