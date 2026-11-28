@@ -337,6 +337,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               innerRadius: 4,
               gap: 2,
               itemCount: 1,
+              onTap: _isSavingAutoUnlock
+                  ? null
+                  : (_) => _setAutoUnlockEnabled(!_autoUnlockSettings.enabled),
               itemBuilder: (context, _) => M3EListItem(
                 headline: '启动时自动开门',
                 supportingText: _autoUnlockSettings.enabled
@@ -360,9 +363,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         semanticLabel: '启动时自动开门',
                         onChanged: _setAutoUnlockEnabled,
                       ),
-                onTap: _isSavingAutoUnlock
-                    ? null
-                    : () => _setAutoUnlockEnabled(!_autoUnlockSettings.enabled),
               ),
             ),
             if (_autoUnlockSettings.enabled) ...[
@@ -386,6 +386,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
               innerRadius: 4,
               gap: 2,
               itemCount: 2,
+              onTap: (index) {
+                if (index == 0) {
+                  if (!_isCheckingUpdate) _checkForUpdate();
+                } else {
+                  if (!_isOpeningExternalUrl) _openGithubRepo();
+                }
+              },
               itemBuilder: (context, index) {
                 return switch (index) {
                   0 => M3EListItem(
@@ -411,7 +418,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             size: 20,
                             color: scheme.onSurfaceVariant,
                           ),
-                    onTap: _isCheckingUpdate ? null : _checkForUpdate,
                   ),
                   _ => M3EListItem(
                     headline: '在 GitHub 上点个 Star',
@@ -426,7 +432,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       size: 20,
                       color: scheme.onSurfaceVariant,
                     ),
-                    onTap: _isOpeningExternalUrl ? null : _openGithubRepo,
                   ),
                 };
               },
