@@ -1,0 +1,9 @@
+name = "openzher-sync"
+main = "src/index.ts"
+compatibility_date = "2026-10-01"
+
+[[kv_namespaces]]
+binding = "OPENZHER_KV"
+
+[triggers]
+crons = ["0 */12 * * *"]
