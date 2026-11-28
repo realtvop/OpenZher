@@ -6,6 +6,7 @@ import 'package:flutter_app/data/services/device_info_service.dart';
 import 'package:flutter_app/data/services/local_storage_service.dart';
 import 'package:flutter_app/domain/models/access_device.dart';
 import 'package:flutter_app/domain/models/auto_unlock_settings.dart';
+import 'package:flutter_app/domain/models/cloud_sync.dart';
 import 'package:flutter_app/domain/models/user_session.dart';
 import 'package:flutter_app/ui/core/theme/expressive_theme.dart';
 import 'package:flutter_app/ui/features/auth/view_models/login_view_model.dart';
@@ -284,6 +285,8 @@ void main() {
       200,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.ensureVisible(starTile);
+    await tester.pumpAndSettle();
     await tester.tap(starTile);
     await tester.pumpAndSettle();
 
@@ -336,6 +339,8 @@ void main() {
       200,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.ensureVisible(starTile);
+    await tester.pumpAndSettle();
     await tester.tap(starTile);
     await tester.pumpAndSettle();
 
@@ -661,4 +666,308 @@ void main() {
       expect(nearIcon.color, equals(theme.colorScheme.primary));
     },
   );
+
+  testWidgets(
+    'LoginScreen cloud sync imports pairing JSON and connects existing session',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      const testWorkerUrl = 'https://sync.example.com';
+      const testSecret = 'super-secret-token-for-cloud-sync-123456';
+      final pairingJson = CloudSyncConfig(
+        workerUrl: testWorkerUrl,
+        secret: testSecret,
+      ).toPairingJson();
+      const expectedSession = UserSession(
+        accessToken: 'cloud-access-token',
+        refreshToken: 'cloud-refresh-token',
+        expires: 2000000000,
+        expiresIn: 3600,
+        userId: 'cloud-user-1',
+        mobile: '13800138000',
+        nickname: '云端用户',
+      );
+
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.getData') {
+          return <String, dynamic>{'text': pairingJson};
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+
+      final storage = await LocalStorageService.create();
+      final apiClient = ZhuzherApiClient(
+        storage: storage,
+        deviceInfo: const DeviceInfo(model: 'Test Model', osVersion: '1.0'),
+      );
+      final authRepository = _FakeCloudAuthRepository(
+        apiClient: apiClient,
+        storage: storage,
+        onConnectCloudSync: ({required workerUrl, required secret}) async {
+          return CloudConnectResult(
+            outcome: CloudConnectOutcome.connectedWithSession,
+            session: expectedSession,
+            config: CloudSyncConfig(workerUrl: workerUrl, secret: secret),
+          );
+        },
+      );
+      final viewModel = LoginViewModel(authRepository: authRepository);
+      UserSession? loggedInSession;
+
+      await tester.pumpWidget(
+        M3EMaterialApp(
+          data: ExpressiveTheme.lightData(),
+          autoTheming: false,
+          dynamicColoring: false,
+          home: LoginScreen(
+            viewModel: viewModel,
+            onLoginSuccess: (session) => loggedInSession = session,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('云同步'));
+      await tester.pumpAndSettle();
+
+      final textFields = find.byType(M3ETextField);
+      expect(textFields, findsNWidgets(2));
+      final workerField = tester.widget<M3ETextField>(textFields.at(0));
+      final secretField = tester.widget<M3ETextField>(textFields.at(1));
+      expect(workerField.label, equals('Worker 地址'));
+      expect(secretField.label, equals('访问密钥'));
+      expect(secretField.obscureText, isTrue);
+
+      await tester.tap(find.text('从剪贴板导入配对配置'));
+      await tester.pumpAndSettle();
+
+      expect(workerField.controller?.text, equals(testWorkerUrl));
+      expect(secretField.controller?.text, equals(testSecret));
+      expect(find.text('已导入配对配置'), findsOneWidget);
+
+      await tester.tap(find.text('连接 Worker'));
+      await tester.pumpAndSettle();
+
+      expect(loggedInSession?.userId, equals('cloud-user-1'));
+    },
+  );
+
+  testWidgets(
+    'LoginScreen cloud sync reveals SMS initialization when Worker is empty',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      const testWorkerUrl = 'https://sync.example.com';
+      const testSecret = 'super-secret-token-for-cloud-sync-123456';
+      final storage = await LocalStorageService.create();
+      final apiClient = ZhuzherApiClient(
+        storage: storage,
+        deviceInfo: const DeviceInfo(model: 'Test Model', osVersion: '1.0'),
+      );
+      final authRepository = _FakeCloudAuthRepository(
+        apiClient: apiClient,
+        storage: storage,
+        onConnectCloudSync: ({required workerUrl, required secret}) async {
+          return CloudConnectResult(
+            outcome: CloudConnectOutcome.connectedEmpty,
+            config: CloudSyncConfig(workerUrl: workerUrl, secret: secret),
+          );
+        },
+      );
+      final viewModel = LoginViewModel(authRepository: authRepository);
+
+      await tester.pumpWidget(
+        M3EMaterialApp(
+          data: ExpressiveTheme.lightData(),
+          autoTheming: false,
+          dynamicColoring: false,
+          home: LoginScreen(
+            viewModel: viewModel,
+            onLoginSuccess: (_) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('云同步'));
+      await tester.pumpAndSettle();
+
+      final textFields = find.byType(M3ETextField);
+      await tester.enterText(textFields.at(0), testWorkerUrl);
+      await tester.enterText(textFields.at(1), testSecret);
+      await tester.tap(find.text('连接 Worker'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('已连接 Worker，当前云端暂无凭据'), findsOneWidget);
+      expect(find.text('获取验证码'), findsOneWidget);
+      expect(find.text('登录并上传凭据'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'SettingsScreen cloud sync masks secret, confirms pairing copy, and splits logout scopes',
+    (tester) async {
+      const session = UserSession(
+        accessToken: 'access-token',
+        refreshToken: 'refresh-token',
+        expires: 2000000000,
+        expiresIn: 3600,
+        userId: 'user-123',
+        mobile: '13800138000',
+        nickname: '测试用户',
+      );
+      const secret = 'super-secret-token-for-cloud-sync-123456';
+      final config = CloudSyncConfig(
+        workerUrl: 'https://sync.example.com',
+        secret: secret,
+        syncedVersion: 3,
+        lastRefreshedAt: DateTime.utc(2026, 5, 1, 8, 30),
+        lastRefreshStatus: CloudRefreshStatus.ok,
+      );
+      String? copiedText;
+      final logoutScopes = <CloudLogoutScope>[];
+      var loggedOutCount = 0;
+
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          final args = call.arguments as Map<dynamic, dynamic>?;
+          copiedText = args?['text'] as String?;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+
+      await tester.pumpWidget(
+        M3EMaterialApp(
+          data: ExpressiveTheme.lightData(),
+          autoTheming: false,
+          dynamicColoring: false,
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => M3EButton.filled(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => SettingsScreen(
+                      session: session,
+                      isCloudSyncMode: true,
+                      cloudSyncConfig: config,
+                      readCloudSyncConfig: () => config,
+                      onSyncCloudNow: () async => const CloudManualSyncResult(
+                        status: CloudManualSyncStatus.upToDate,
+                        message: '会话已是最新',
+                      ),
+                      onCloudLogout: (scope) async => logoutScopes.add(scope),
+                      onLogout: () async {},
+                      onLoggedOut: () => loggedOutCount += 1,
+                    ),
+                  ),
+                ),
+                child: const Text('打开设置'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('打开设置'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('云同步'), findsOneWidget);
+      expect(find.text('sync.example.com'), findsOneWidget);
+      expect(find.textContaining(secret), findsNothing);
+
+      final copyPairingTile = find.text('复制配对配置');
+      await tester.scrollUntilVisible(
+        copyPairingTile,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(copyPairingTile);
+      await tester.pumpAndSettle();
+      await tester.tap(copyPairingTile);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('配对配置包含 Worker 地址与访问密钥'), findsOneWidget);
+      expect(copiedText, isNull);
+      await tester.tap(find.text('复制'));
+      await tester.pumpAndSettle();
+      expect(copiedText, equals(config.toPairingJson()));
+
+      // Wait for the copy confirmation snackbar to dismiss so it does not
+      // obscure the logout button scrolled near the bottom edge.
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+
+      final logoutButton = find.text('退出登录');
+      await tester.scrollUntilVisible(
+        logoutButton,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(logoutButton);
+      await tester.pumpAndSettle();
+      await tester.tap(logoutButton);
+      await tester.pumpAndSettle();
+      expect(find.text('仅退出本机'), findsOneWidget);
+      expect(find.text('清空云端并退出'), findsOneWidget);
+
+      await tester.tap(find.text('仅退出本机'));
+      await tester.pumpAndSettle();
+      expect(logoutScopes, equals([CloudLogoutScope.localOnly]));
+      expect(loggedOutCount, equals(1));
+
+      // Re-open settings and test clearCloudAndLogout scope.
+      await tester.tap(find.text('打开设置'));
+      await tester.pumpAndSettle();
+      final logoutButton2 = find.text('退出登录');
+      await tester.scrollUntilVisible(
+        logoutButton2,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(logoutButton2);
+      await tester.pumpAndSettle();
+      await tester.tap(logoutButton2);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('清空云端并退出'));
+      await tester.pumpAndSettle();
+
+      expect(
+        logoutScopes,
+        equals([
+          CloudLogoutScope.localOnly,
+          CloudLogoutScope.clearCloudAndLogout,
+        ]),
+      );
+      expect(loggedOutCount, equals(2));
+    },
+  );
+}
+
+class _FakeCloudAuthRepository extends AuthRepository {
+  final Future<CloudConnectResult> Function({
+    required String workerUrl,
+    required String secret,
+  })
+  onConnectCloudSync;
+
+  _FakeCloudAuthRepository({
+    required super.apiClient,
+    required super.storage,
+    required this.onConnectCloudSync,
+  });
+
+  @override
+  Future<CloudConnectResult> connectCloudSync({
+    required String workerUrl,
+    required String secret,
+  }) => onConnectCloudSync(workerUrl: workerUrl, secret: secret);
 }

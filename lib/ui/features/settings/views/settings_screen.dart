@@ -4,8 +4,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../domain/models/app_update.dart';
-import '../../../../domain/models/user_session.dart';
 import '../../../../domain/models/auto_unlock_settings.dart';
+import '../../../../domain/models/cloud_sync.dart';
+import '../../../../domain/models/user_session.dart';
 
 class SettingsScreen extends StatefulWidget {
   static final Uri githubRepoUri = Uri.parse(
@@ -24,6 +25,11 @@ class SettingsScreen extends StatefulWidget {
   final Future<void> Function(AutoUnlockPriority priority)?
   onAutoUnlockPriorityChanged;
   final Future<bool> Function(Uri uri)? onOpenUrl;
+  final bool isCloudSyncMode;
+  final CloudSyncConfig? cloudSyncConfig;
+  final CloudSyncConfig? Function()? readCloudSyncConfig;
+  final Future<CloudManualSyncResult> Function()? onSyncCloudNow;
+  final Future<void> Function(CloudLogoutScope scope)? onCloudLogout;
 
   const SettingsScreen({
     super.key,
@@ -38,6 +44,11 @@ class SettingsScreen extends StatefulWidget {
     this.onAutoUnlockRadiusChanged,
     this.onAutoUnlockPriorityChanged,
     this.onOpenUrl,
+    this.isCloudSyncMode = false,
+    this.cloudSyncConfig,
+    this.readCloudSyncConfig,
+    this.onSyncCloudNow,
+    this.onCloudLogout,
   });
 
   @override
@@ -49,7 +60,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _isSavingAutoUnlock = false;
   bool _isOpeningExternalUrl = false;
   bool _isCheckingUpdate = false;
+  bool _isSyncingCloud = false;
   AppReleaseInfo? _availableUpdate;
+  CloudSyncConfig? _cloudSyncConfig;
   late AutoUnlockSettings _autoUnlockSettings;
 
   @override
@@ -57,6 +70,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.initState();
     _autoUnlockSettings = widget.autoUnlockSettings;
     _availableUpdate = widget.availableUpdate;
+    _cloudSyncConfig = widget.cloudSyncConfig;
   }
 
   Future<void> _openExternalUri(
@@ -219,7 +233,165 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return mobile == null || mobile.isEmpty ? '未记录' : mobile;
   }
 
+  String _formatTimestamp(DateTime timestamp) {
+    final local = timestamp.toLocal();
+    final year = local.year.toString().padLeft(4, '0');
+    final month = local.month.toString().padLeft(2, '0');
+    final day = local.day.toString().padLeft(2, '0');
+    final hour = local.hour.toString().padLeft(2, '0');
+    final minute = local.minute.toString().padLeft(2, '0');
+    return '$year-$month-$day $hour:$minute';
+  }
+
+  String _cloudRefreshSummary(CloudSyncConfig config) {
+    final statusText = switch (config.lastRefreshStatus) {
+      CloudRefreshStatus.ok => '正常',
+      CloudRefreshStatus.failed =>
+        '上次保活失败${config.lastRefreshErrorCode != null ? ' (${config.lastRefreshErrorCode})' : ''}',
+      CloudRefreshStatus.never => '待同步',
+    };
+    final timestamp = config.lastRefreshedAt ?? config.lastSyncedAt;
+    if (timestamp == null) return statusText;
+    return '$statusText · ${_formatTimestamp(timestamp)}';
+  }
+
+  Future<void> _copyWorkerUrl(CloudSyncConfig config) async {
+    await Clipboard.setData(ClipboardData(text: config.workerUrl));
+    if (!mounted) return;
+    M3ESnackbar.show(
+      context,
+      message: '已复制 Worker 地址',
+      duration: const Duration(seconds: 2),
+    );
+  }
+
+  Future<void> _syncCloudNow() async {
+    if (_isSyncingCloud) return;
+    final syncAction = widget.onSyncCloudNow;
+    if (syncAction == null) return;
+
+    setState(() => _isSyncingCloud = true);
+    CloudManualSyncResult? result;
+    try {
+      result = await syncAction();
+    } catch (error) {
+      if (mounted) {
+        M3ESnackbar.show(
+          context,
+          message: '同步失败：$error',
+          duration: const Duration(seconds: 2),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isSyncingCloud = false);
+      }
+    }
+    if (!mounted || result == null) return;
+
+    if (result.status == CloudManualSyncStatus.sessionCleared) {
+      Navigator.of(context).pop();
+      widget.onLoggedOut();
+      return;
+    }
+
+    setState(() {
+      _cloudSyncConfig = widget.readCloudSyncConfig?.call() ?? _cloudSyncConfig;
+    });
+    M3ESnackbar.show(
+      context,
+      message: result.message,
+      duration: const Duration(seconds: 2),
+    );
+  }
+
+  Future<void> _confirmCopyPairingJson(CloudSyncConfig config) async {
+    final confirmed = await M3EDialog.show<bool>(
+      context,
+      dialog: M3EDialog(
+        title: '复制配对配置',
+        content: const Text(
+          '配对配置包含 Worker 地址与访问密钥，请仅粘贴到自己的设备并注意保护剪贴板安全',
+        ),
+        actions: [
+          M3EButton.text(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('取消'),
+          ),
+          M3EButton.tonal(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('复制'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    await Clipboard.setData(ClipboardData(text: config.toPairingJson()));
+    if (!mounted) return;
+    M3ESnackbar.show(
+      context,
+      message: '已复制配对配置',
+      duration: const Duration(seconds: 2),
+    );
+  }
+
   Future<void> _confirmLogout() async {
+    if (widget.isCloudSyncMode) {
+      final scheme = M3ETheme.of(context).colorScheme;
+      final scope = await M3EDialog.show<CloudLogoutScope>(
+        context,
+        dialog: M3EDialog(
+          title: '退出登录',
+          content: const Text(
+            '仅退出本机不会影响其他已配对设备；清空云端凭据将使所有设备退出登录',
+          ),
+          actions: [
+            M3EButton.text(
+              onPressed: () => Navigator.of(context).pop(null),
+              child: const Text('取消'),
+            ),
+            M3EButton.tonal(
+              onPressed: () =>
+                  Navigator.of(context).pop(CloudLogoutScope.localOnly),
+              child: const Text('仅退出本机'),
+            ),
+            M3EButton.text(
+              onPressed: () => Navigator.of(
+                context,
+              ).pop(CloudLogoutScope.clearCloudAndLogout),
+              child: Text(
+                '清空云端并退出',
+                style: TextStyle(color: scheme.error),
+              ),
+            ),
+          ],
+        ),
+      );
+      if (scope == null || !mounted) return;
+
+      setState(() => _isLoggingOut = true);
+      try {
+        if (widget.onCloudLogout != null) {
+          await widget.onCloudLogout!(scope);
+        } else {
+          await widget.onLogout();
+        }
+        if (!mounted) return;
+        Navigator.of(context).pop();
+        widget.onLoggedOut();
+      } catch (error) {
+        if (!mounted) return;
+        setState(() => _isLoggingOut = false);
+        M3ESnackbar.show(
+          context,
+          message: '退出登录失败：$error',
+          duration: const Duration(seconds: 2),
+        );
+      }
+      return;
+    }
+
     final confirmed = await M3EDialog.show<bool>(
       context,
       dialog: M3EDialog(
@@ -325,6 +497,109 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 };
               },
             ),
+            if (widget.isCloudSyncMode && _cloudSyncConfig != null) ...[
+              const SizedBox(height: 24),
+              Text(
+                '云同步',
+                style: emphasized.titleMedium.copyWith(color: scheme.onSurface),
+              ),
+              const SizedBox(height: 12),
+              M3EList(
+                color: scheme.surfaceContainerLow,
+                outerRadius: 20,
+                innerRadius: 4,
+                gap: 2,
+                itemCount: 4,
+                onTap: (index) {
+                  final config = _cloudSyncConfig;
+                  if (config == null) return;
+                  switch (index) {
+                    case 0:
+                      _copyWorkerUrl(config);
+                      break;
+                    case 2:
+                      if (!_isSyncingCloud) _syncCloudNow();
+                      break;
+                    case 3:
+                      _confirmCopyPairingJson(config);
+                      break;
+                  }
+                },
+                itemBuilder: (context, index) {
+                  final config = _cloudSyncConfig!;
+                  return switch (index) {
+                    0 => M3EListItem(
+                      headline: 'Worker 地址',
+                      supportingText: config.workerHost,
+                      leading: _SettingsItemIcon(
+                        icon: M3EIcons.dns_rounded,
+                        color: scheme.primaryContainer,
+                        foregroundColor: scheme.onPrimaryContainer,
+                      ),
+                      trailing: Icon(
+                        M3EIcons.content_copy_rounded,
+                        size: 20,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    1 => M3EListItem(
+                      headline: '自动保活状态',
+                      supportingText: _cloudRefreshSummary(config),
+                      leading: _SettingsItemIcon(
+                        icon: config.lastRefreshStatus ==
+                                CloudRefreshStatus.failed
+                            ? M3EIcons.cloud_off_rounded
+                            : M3EIcons.cloud_done_rounded,
+                        color: config.lastRefreshStatus ==
+                                CloudRefreshStatus.failed
+                            ? scheme.errorContainer
+                            : scheme.secondaryContainer,
+                        foregroundColor: config.lastRefreshStatus ==
+                                CloudRefreshStatus.failed
+                            ? scheme.onErrorContainer
+                            : scheme.onSecondaryContainer,
+                      ),
+                    ),
+                    2 => M3EListItem(
+                      headline: '立即同步',
+                      supportingText: '从 Worker 拉取最新凭据状态',
+                      leading: _SettingsItemIcon(
+                        icon: M3EIcons.sync_rounded,
+                        color: scheme.tertiaryContainer,
+                        foregroundColor: scheme.onTertiaryContainer,
+                      ),
+                      trailing: _isSyncingCloud
+                          ? const SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: Center(
+                                child: M3ELoadingIndicator(size: 20),
+                              ),
+                            )
+                          : Icon(
+                              M3EIcons.cloud_sync_rounded,
+                              size: 20,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                    ),
+                    _ => M3EListItem(
+                      headline: '复制配对配置',
+                      supportingText: '用于在其他设备导入此云同步配置',
+                      leading: _SettingsItemIcon(
+                        icon: M3EIcons.key_rounded,
+                        color: scheme.secondaryContainer,
+                        foregroundColor: scheme.onSecondaryContainer,
+                      ),
+                      trailing: Icon(
+                        M3EIcons.content_copy_rounded,
+                        size: 20,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  };
+                },
+              ),
+            ],
             const SizedBox(height: 24),
             Text(
               '自动解锁',

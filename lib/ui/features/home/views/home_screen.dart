@@ -255,6 +255,11 @@ class _HomeScreenState extends State<HomeScreen> {
           onOpenUrl: widget.onOpenUrl,
           onLogout: widget.viewModel.logout,
           onLoggedOut: widget.onLoggedOut,
+          isCloudSyncMode: widget.viewModel.isCloudSyncMode,
+          cloudSyncConfig: widget.viewModel.cloudSyncConfig,
+          readCloudSyncConfig: () => widget.viewModel.cloudSyncConfig,
+          onSyncCloudNow: widget.viewModel.syncCloudSessionNow,
+          onCloudLogout: (scope) => widget.viewModel.logout(scope: scope),
         ),
       ),
     );
