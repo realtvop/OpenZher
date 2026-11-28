@@ -16,6 +16,17 @@
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
+		AA0100040000000000000002 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA0100030000000000000002 /* Assets.xcassets */; };
+		AA0100040000000000000003 /* OpenZherWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0100030000000000000003 /* OpenZherWatchApp.swift */; };
+		AA0100040000000000000004 /* WatchModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0100030000000000000004 /* WatchModels.swift */; };
+		AA0100040000000000000005 /* WatchStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0100030000000000000005 /* WatchStorage.swift */; };
+		AA0100040000000000000006 /* ZhuzherCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0100030000000000000006 /* ZhuzherCrypto.swift */; };
+		AA0100040000000000000007 /* CloudSyncClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0100030000000000000007 /* CloudSyncClient.swift */; };
+		AA0100040000000000000008 /* ZhuzherApiClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0100030000000000000008 /* ZhuzherApiClient.swift */; };
+		AA0100040000000000000009 /* WatchAppViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0100030000000000000009 /* WatchAppViewModel.swift */; };
+		AA010004000000000000000A /* PairingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA010003000000000000000A /* PairingView.swift */; };
+		AA010004000000000000000B /* DoorListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA010003000000000000000B /* DoorListView.swift */; };
+		AA010004000000000000000C /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA010003000000000000000C /* SettingsView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -59,6 +70,19 @@
 		97C146FD1CF9000F007C117D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		97C147001CF9000F007C117D /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		AA0100010000000000000002 /* OpenZherWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OpenZherWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA0100030000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		AA0100030000000000000002 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		AA0100030000000000000003 /* OpenZherWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenZherWatchApp.swift; sourceTree = "<group>"; };
+		AA0100030000000000000004 /* WatchModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchModels.swift; sourceTree = "<group>"; };
+		AA0100030000000000000005 /* WatchStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchStorage.swift; sourceTree = "<group>"; };
+		AA0100030000000000000006 /* ZhuzherCrypto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZhuzherCrypto.swift; sourceTree = "<group>"; };
+		AA0100030000000000000007 /* CloudSyncClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudSyncClient.swift; sourceTree = "<group>"; };
+		AA0100030000000000000008 /* ZhuzherApiClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZhuzherApiClient.swift; sourceTree = "<group>"; };
+		AA0100030000000000000009 /* WatchAppViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchAppViewModel.swift; sourceTree = "<group>"; };
+		AA010003000000000000000A /* PairingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingView.swift; sourceTree = "<group>"; };
+		AA010003000000000000000B /* DoorListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DoorListView.swift; sourceTree = "<group>"; };
+		AA010003000000000000000C /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -67,6 +91,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA0100010000000000000008 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -98,6 +129,7 @@
 			children = (
 				9740EEB11CF90186004384FC /* Flutter */,
 				97C146F01CF9000F007C117D /* Runner */,
+				AA0100020000000000000001 /* OpenZherWatch */,
 				97C146EF1CF9000F007C117D /* Products */,
 				331C8082294A63A400263BE5 /* RunnerTests */,
 			);
@@ -108,8 +140,68 @@
 			children = (
 				97C146EE1CF9000F007C117D /* Runner.app */,
 				331C8081294A63A400263BE5 /* RunnerTests.xctest */,
+				AA0100010000000000000002 /* OpenZherWatch.app */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		AA0100020000000000000001 /* OpenZherWatch */ = {
+			isa = PBXGroup;
+			children = (
+				AA0100030000000000000003 /* OpenZherWatchApp.swift */,
+				AA0100020000000000000002 /* Models */,
+				AA0100020000000000000003 /* Storage */,
+				AA0100020000000000000004 /* Services */,
+				AA0100020000000000000005 /* ViewModels */,
+				AA0100020000000000000006 /* Views */,
+				AA0100030000000000000002 /* Assets.xcassets */,
+				AA0100030000000000000001 /* Info.plist */,
+			);
+			path = OpenZherWatch;
+			sourceTree = "<group>";
+		};
+		AA0100020000000000000002 /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				AA0100030000000000000004 /* WatchModels.swift */,
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		AA0100020000000000000003 /* Storage */ = {
+			isa = PBXGroup;
+			children = (
+				AA0100030000000000000005 /* WatchStorage.swift */,
+			);
+			path = Storage;
+			sourceTree = "<group>";
+		};
+		AA0100020000000000000004 /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				AA0100030000000000000006 /* ZhuzherCrypto.swift */,
+				AA0100030000000000000007 /* CloudSyncClient.swift */,
+				AA0100030000000000000008 /* ZhuzherApiClient.swift */,
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
+		AA0100020000000000000005 /* ViewModels */ = {
+			isa = PBXGroup;
+			children = (
+				AA0100030000000000000009 /* WatchAppViewModel.swift */,
+			);
+			path = ViewModels;
+			sourceTree = "<group>";
+		};
+		AA0100020000000000000006 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				AA010003000000000000000A /* PairingView.swift */,
+				AA010003000000000000000B /* DoorListView.swift */,
+				AA010003000000000000000C /* SettingsView.swift */,
+			);
+			path = Views;
 			sourceTree = "<group>";
 		};
 		97C146F01CF9000F007C117D /* Runner */ = {
@@ -171,6 +263,23 @@
 			productReference = 97C146EE1CF9000F007C117D /* Runner.app */;
 			productType = "com.apple.product-type.application";
 		};
+		AA0100010000000000000001 /* OpenZherWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AA0100010000000000000003 /* Build configuration list for PBXNativeTarget "OpenZherWatch" */;
+			buildPhases = (
+				AA0100010000000000000007 /* Sources */,
+				AA0100010000000000000008 /* Frameworks */,
+				AA0100010000000000000009 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = OpenZherWatch;
+			productName = OpenZherWatch;
+			productReference = AA0100010000000000000002 /* OpenZherWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -188,6 +297,9 @@
 					97C146ED1CF9000F007C117D = {
 						CreatedOnToolsVersion = 7.3.1;
 						LastSwiftMigration = 1100;
+					};
+					AA0100010000000000000001 = {
+						CreatedOnToolsVersion = 26.3;
 					};
 				};
 			};
@@ -209,6 +321,7 @@
 			targets = (
 				97C146ED1CF9000F007C117D /* Runner */,
 				331C8080294A63A400263BE5 /* RunnerTests */,
+				AA0100010000000000000001 /* OpenZherWatch */,
 			);
 		};
 /* End PBXProject section */
@@ -229,6 +342,14 @@
 				3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */,
 				97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */,
 				97C146FC1CF9000F007C117D /* Main.storyboard in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA0100010000000000000009 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0100040000000000000002 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -284,6 +405,23 @@
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA0100010000000000000007 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0100040000000000000003 /* OpenZherWatchApp.swift in Sources */,
+				AA0100040000000000000004 /* WatchModels.swift in Sources */,
+				AA0100040000000000000005 /* WatchStorage.swift in Sources */,
+				AA0100040000000000000006 /* ZhuzherCrypto.swift in Sources */,
+				AA0100040000000000000007 /* CloudSyncClient.swift in Sources */,
+				AA0100040000000000000008 /* ZhuzherApiClient.swift in Sources */,
+				AA0100040000000000000009 /* WatchAppViewModel.swift in Sources */,
+				AA010004000000000000000A /* PairingView.swift in Sources */,
+				AA010004000000000000000B /* DoorListView.swift in Sources */,
+				AA010004000000000000000C /* SettingsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -588,6 +726,90 @@
 			};
 			name = Release;
 		};
+		AA0100010000000000000004 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = YES;
+				INFOPLIST_FILE = OpenZherWatch/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = github.realtvop.openzher.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = NO;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Debug;
+		};
+		AA0100010000000000000005 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = YES;
+				INFOPLIST_FILE = OpenZherWatch/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = github.realtvop.openzher.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = NO;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Release;
+		};
+		AA0100010000000000000006 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = YES;
+				INFOPLIST_FILE = OpenZherWatch/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = github.realtvop.openzher.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = NO;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Profile;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -617,6 +839,16 @@
 				97C147061CF9000F007C117D /* Debug */,
 				97C147071CF9000F007C117D /* Release */,
 				249021D4217E4FDB00AE95B9 /* Profile */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AA0100010000000000000003 /* Build configuration list for PBXNativeTarget "OpenZherWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA0100010000000000000004 /* Debug */,
+				AA0100010000000000000005 /* Release */,
+				AA0100010000000000000006 /* Profile */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
