@@ -1,6 +1,185 @@
 import Foundation
 import Security
 
-// TODO: Implement Keychain persistence (CloudSyncConfig, CloudSessionSnapshot) and UserDefaults/JSON cache (dashboard, favorites, cookies).
 final class WatchStorage {
+    private static let keychainService = "com.openzher.watch.storage"
+    private static let configAccount = "cloud_sync_config"
+    private static let sessionAccount = "cloud_session_snapshot"
+
+    private static let dashboardKey = "openzher_watch_dashboard"
+    private static let streetCodeKey = "openzher_watch_street_code"
+    private static let projectCodeKey = "openzher_watch_project_code"
+    private static let cookiesKey = "openzher_watch_cookies"
+    private static let favoriteKeyPrefix = "openzher_watch_favorites_"
+
+    private let defaults: UserDefaults
+    private let encoder: JSONEncoder
+    private let decoder: JSONDecoder
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.encoder = JSONEncoder()
+        self.encoder.dateEncodingStrategy = .iso8601
+        self.decoder = JSONDecoder()
+        self.decoder.dateDecodingStrategy = .iso8601
+    }
+
+    // MARK: - Keychain (Sensitive)
+
+    func loadCloudSyncConfig() -> CloudSyncConfig? {
+        guard let data = loadKeychainData(account: Self.configAccount) else {
+            return nil
+        }
+        return try? decoder.decode(CloudSyncConfig.self, from: data)
+    }
+
+    func saveCloudSyncConfig(_ config: CloudSyncConfig) {
+        guard let data = try? encoder.encode(config) else { return }
+        saveKeychainData(data, account: Self.configAccount)
+    }
+
+    func loadCloudSession() -> CloudSessionSnapshot? {
+        guard let data = loadKeychainData(account: Self.sessionAccount) else {
+            return nil
+        }
+        return try? decoder.decode(CloudSessionSnapshot.self, from: data)
+    }
+
+    func saveCloudSession(_ snapshot: CloudSessionSnapshot) {
+        guard let data = try? encoder.encode(snapshot) else { return }
+        saveKeychainData(data, account: Self.sessionAccount)
+    }
+
+    // MARK: - UserDefaults (Non-sensitive Cache)
+
+    func loadDashboard() -> CachedWatchDashboard? {
+        guard let data = defaults.data(forKey: Self.dashboardKey) else {
+            return nil
+        }
+        return try? decoder.decode(CachedWatchDashboard.self, from: data)
+    }
+
+    func saveDashboard(_ dashboard: CachedWatchDashboard) {
+        guard let data = try? encoder.encode(dashboard) else { return }
+        defaults.set(data, forKey: Self.dashboardKey)
+    }
+
+    func clearDashboard() {
+        defaults.removeObject(forKey: Self.dashboardKey)
+    }
+
+    func loadStreetCode() -> String {
+        defaults.string(forKey: Self.streetCodeKey) ?? ""
+    }
+
+    func saveStreetCode(_ code: String) {
+        defaults.set(code, forKey: Self.streetCodeKey)
+    }
+
+    func loadProjectCode() -> String {
+        defaults.string(forKey: Self.projectCodeKey) ?? ""
+    }
+
+    func saveProjectCode(_ code: String) {
+        defaults.set(code, forKey: Self.projectCodeKey)
+    }
+
+    func loadFavoriteKeys(projectCode: String) -> Set<String> {
+        let key = favoriteStorageKey(for: projectCode)
+        let list = defaults.stringArray(forKey: key) ?? []
+        return Set(list)
+    }
+
+    func saveFavoriteKeys(_ keys: Set<String>, projectCode: String) {
+        let key = favoriteStorageKey(for: projectCode)
+        defaults.set(Array(keys), forKey: key)
+    }
+
+    func loadCookies() -> [String: [String: String]] {
+        guard let data = defaults.data(forKey: Self.cookiesKey),
+              let decoded = try? decoder.decode([String: [String: String]].self, from: data) else {
+            return [:]
+        }
+        return CloudSessionSnapshot.filterCookies(decoded)
+    }
+
+    func saveCookies(_ cookies: [String: [String: String]]) {
+        let filtered = CloudSessionSnapshot.filterCookies(cookies)
+        if filtered.isEmpty {
+            defaults.removeObject(forKey: Self.cookiesKey)
+            return
+        }
+        guard let data = try? encoder.encode(filtered) else { return }
+        defaults.set(data, forKey: Self.cookiesKey)
+    }
+
+    // MARK: - Session Apply & Local Unpair
+
+    func applyCloudSession(_ snapshot: CloudSessionSnapshot, config: CloudSyncConfig) {
+        let previousUserId = loadCloudSession()?.token.userID
+        if let previousUserId, previousUserId != snapshot.token.userID {
+            clearDashboard()
+            defaults.removeObject(forKey: Self.streetCodeKey)
+            defaults.removeObject(forKey: Self.projectCodeKey)
+        }
+        saveCloudSyncConfig(config)
+        saveCloudSession(snapshot)
+        saveCookies(snapshot.cookies)
+    }
+
+    /// 仅清除手表本地配对与缓存数据，绝对不请求 Worker 删除云端会话。
+    func clearLocalPairing() {
+        deleteKeychainData(account: Self.configAccount)
+        deleteKeychainData(account: Self.sessionAccount)
+        defaults.removeObject(forKey: Self.dashboardKey)
+        defaults.removeObject(forKey: Self.streetCodeKey)
+        defaults.removeObject(forKey: Self.projectCodeKey)
+        defaults.removeObject(forKey: Self.cookiesKey)
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(Self.favoriteKeyPrefix) {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
+    // MARK: - Private Helpers
+
+    private func favoriteStorageKey(for projectCode: String) -> String {
+        "\(Self.favoriteKeyPrefix)\(projectCode.isEmpty ? "default" : projectCode)"
+    }
+
+    private func baseKeychainQuery(account: String) -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Self.keychainService,
+            kSecAttrAccount as String: account
+        ]
+    }
+
+    private func saveKeychainData(_ data: Data, account: String) {
+        let query = baseKeychainQuery(account: account)
+        let updateAttributes: [String: Any] = [
+            kSecValueData as String: data
+        ]
+        let status = SecItemUpdate(query as CFDictionary, updateAttributes as CFDictionary)
+        if status == errSecItemNotFound {
+            var addQuery = query
+            addQuery[kSecValueData as String] = data
+            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            SecItemAdd(addQuery as CFDictionary, nil)
+        }
+    }
+
+    private func loadKeychainData(account: String) -> Data? {
+        var query = baseKeychainQuery(account: account)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess else { return nil }
+        return result as? Data
+    }
+
+    private func deleteKeychainData(account: String) {
+        let query = baseKeychainQuery(account: account)
+        SecItemDelete(query as CFDictionary)
+    }
 }

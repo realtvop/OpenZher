@@ -1,8 +1,605 @@
 import Foundation
 import WatchKit
 
-// TODO: Implement pairing, Worker session sync/refresh, dashboard loading/caching, favorites, and remote door open with haptics.
+struct WatchStatusBanner: Equatable {
+    let isSuccess: Bool
+    let isInfo: Bool
+    let message: String
+
+    init(isSuccess: Bool, message: String, isInfo: Bool = false) {
+        self.isSuccess = isSuccess
+        self.isInfo = isInfo
+        self.message = message
+    }
+}
+
 @MainActor
 final class WatchAppViewModel: ObservableObject {
     @Published var isPaired: Bool = false
+    @Published var config: CloudSyncConfig?
+    @Published var session: CloudSessionSnapshot?
+    @Published var currentHouse: HouseInfo?
+    @Published var mainHouse: HouseInfo?
+    @Published var houses: [HouseInfo] = []
+    @Published var devices: [AccessDevice] = []
+    @Published var userMobile: String = ""
+    @Published var userDisplayName: String = ""
+
+    @Published var isPairing: Bool = false
+    @Published var pairingError: String?
+    @Published var isSyncing: Bool = false
+    @Published var openingDeviceKey: String?
+    @Published var statusBanner: WatchStatusBanner?
+
+    private let storage: WatchStorage
+    private let cloudSyncClient: CloudSyncClient
+    private let apiClient: ZhuzherApiClient
+    private var bannerDismissTask: Task<Void, Never>?
+    private var dashboardRequestId: Int = 0
+
+    init(
+        storage: WatchStorage = WatchStorage(),
+        cloudSyncClient: CloudSyncClient = CloudSyncClient()
+    ) {
+        self.storage = storage
+        self.cloudSyncClient = cloudSyncClient
+        self.apiClient = ZhuzherApiClient(storage: storage)
+
+        restoreLocalStateImmediately()
+        if isPaired {
+            Task { [weak self] in
+                await self?.backgroundSyncOnLaunch()
+            }
+        }
+    }
+
+    // MARK: - Computed Properties
+
+    var favoriteDevices: [AccessDevice] {
+        devices.filter(\.isFavorite)
+    }
+
+    var otherDevices: [AccessDevice] {
+        devices.filter { !$0.isFavorite }
+    }
+
+    var displayUserName: String {
+        if !userDisplayName.isEmpty { return userDisplayName }
+        if let nickname = session?.nickname, !nickname.isEmpty { return nickname }
+        if !displayUserMobile.isEmpty { return displayUserMobile }
+        return "住这儿用户"
+    }
+
+    var displayUserMobile: String {
+        if !userMobile.isEmpty { return userMobile }
+        return session?.mobile ?? ""
+    }
+
+    // MARK: - Cold Start Restore
+
+    private func restoreLocalStateImmediately() {
+        let savedConfig = storage.loadCloudSyncConfig()
+        let savedSession = storage.loadCloudSession()
+        self.config = savedConfig
+        self.session = savedSession
+        self.isPaired = (savedConfig != nil && savedSession != nil)
+
+        if let savedSession {
+            self.userMobile = savedSession.mobile
+            self.userDisplayName = savedSession.nickname
+        }
+
+        if let cached = storage.loadDashboard() {
+            self.currentHouse = cached.currentHouse
+            self.mainHouse = cached.mainHouse
+            self.houses = cached.houses
+            self.userMobile = cached.userMobile.isEmpty ? self.userMobile : cached.userMobile
+            self.userDisplayName = cached.userDisplayName.isEmpty ? self.userDisplayName : cached.userDisplayName
+            let favorites = storage.loadFavoriteKeys(projectCode: cached.currentHouse.projectCode)
+            self.devices = Self.applyFavoritesAndSort(cached.devices, favoriteKeys: favorites)
+        }
+    }
+
+    private func backgroundSyncOnLaunch() async {
+        guard isPaired else { return }
+        await syncCloudSessionAndRefreshIfNeeded(force: false, silent: true)
+        guard isPaired else { return }
+        await refreshDashboard(selectedHouse: currentHouse, silent: true)
+    }
+
+    // MARK: - Pairing
+
+    func pairWithJson(_ rawInput: String) async {
+        guard let parsed = CloudSyncConfig.tryParsePairingInput(rawInput) else {
+            pairingError = "配对 JSON 格式无效，请粘贴手机端导出的完整配置"
+            WKInterfaceDevice.current().play(.failure)
+            return
+        }
+        await pairManually(workerUrl: parsed.workerUrl, secret: parsed.secret)
+    }
+
+    func pairManually(workerUrl: String, secret: String) async {
+        if let urlError = CloudSyncConfig.validateWorkerUrl(workerUrl) {
+            pairingError = urlError
+            WKInterfaceDevice.current().play(.failure)
+            return
+        }
+        if let secretError = CloudSyncConfig.validateSecret(secret) {
+            pairingError = secretError
+            WKInterfaceDevice.current().play(.failure)
+            return
+        }
+
+        isPairing = true
+        pairingError = nil
+        defer { isPairing = false }
+
+        let baseConfig = CloudSyncConfig(workerUrl: workerUrl, secret: secret)
+        do {
+            let result = try await cloudSyncClient.fetchSession(
+                workerUrl: baseConfig.workerUrl,
+                secret: baseConfig.secret
+            )
+            switch result {
+            case .empty:
+                pairingError = CloudSyncError.uninitializedWorkerMessage
+                WKInterfaceDevice.current().play(.failure)
+            case .notModified:
+                pairingError = "Worker 响应格式异常"
+                WKInterfaceDevice.current().play(.failure)
+            case .session(let snapshot):
+                let savedConfig = makeUpdatedConfig(baseConfig, from: snapshot)
+                applySnapshot(snapshot, config: savedConfig)
+                WKInterfaceDevice.current().play(.success)
+                showBanner(isSuccess: true, message: "配对成功，正在加载门禁", isInfo: true)
+                await refreshDashboard(selectedHouse: nil, silent: false)
+            }
+        } catch {
+            pairingError = error.localizedDescription
+            WKInterfaceDevice.current().play(.failure)
+        }
+    }
+
+    // MARK: - Sync & Dashboard
+
+    func syncNow() async {
+        guard isPaired, !isSyncing else { return }
+        isSyncing = true
+        defer { isSyncing = false }
+
+        let syncOk = await syncCloudSessionAndRefreshIfNeeded(force: true, silent: false)
+        guard syncOk, isPaired else { return }
+        await refreshDashboard(selectedHouse: currentHouse, silent: false)
+        if statusBanner == nil || statusBanner?.isSuccess == true {
+            showBanner(isSuccess: true, message: "已同步 \(devices.count) 个门禁")
+        }
+    }
+
+    @discardableResult
+    private func syncCloudSessionAndRefreshIfNeeded(force: Bool, silent: Bool) async -> Bool {
+        guard let currentConfig = config else { return false }
+        do {
+            let result = try await cloudSyncClient.fetchSession(
+                workerUrl: currentConfig.workerUrl,
+                secret: currentConfig.secret,
+                ifNoneMatchVersion: force ? nil : currentConfig.syncedVersion
+            )
+            switch result {
+            case .notModified:
+                var updated = currentConfig
+                updated.lastSyncedAt = Date()
+                storage.saveCloudSyncConfig(updated)
+                self.config = updated
+            case .empty:
+                if !silent {
+                    showBanner(isSuccess: false, message: CloudSyncError.uninitializedWorkerMessage)
+                    WKInterfaceDevice.current().play(.failure)
+                }
+                return false
+            case .session(let snapshot):
+                let updatedConfig = makeUpdatedConfig(currentConfig, from: snapshot)
+                applySnapshot(snapshot, config: updatedConfig)
+            }
+        } catch {
+            if !silent {
+                showBanner(isSuccess: false, message: error.localizedDescription)
+                WKInterfaceDevice.current().play(.failure)
+            }
+            return false
+        }
+
+        // 若会话即将过期（< 2 天），触发 Worker 服务端刷新
+        if let activeSession = session, activeSession.token.shouldRefresh, let activeConfig = config {
+            do {
+                let refreshed = try await cloudSyncClient.refreshSession(
+                    workerUrl: activeConfig.workerUrl,
+                    secret: activeConfig.secret
+                )
+                let updatedConfig = makeUpdatedConfig(activeConfig, from: refreshed.session)
+                applySnapshot(refreshed.session, config: updatedConfig)
+            } catch {
+                var failedConfig = activeConfig
+                failedConfig.lastRefreshStatus = "failed"
+                if let cloudError = error as? CloudSyncError {
+                    failedConfig.lastRefreshErrorCode = cloudError.code
+                }
+                storage.saveCloudSyncConfig(failedConfig)
+                self.config = failedConfig
+                if !silent {
+                    showBanner(isSuccess: false, message: error.localizedDescription)
+                    WKInterfaceDevice.current().play(.failure)
+                }
+                return !(session?.token.isExpired ?? true)
+            }
+        }
+
+        return true
+    }
+
+    func refreshDashboard(selectedHouse: HouseInfo? = nil, silent: Bool = false) async {
+        guard isPaired else { return }
+        dashboardRequestId += 1
+        let requestId = dashboardRequestId
+
+        if !silent {
+            isSyncing = true
+        }
+        defer {
+            if !silent && requestId == dashboardRequestId {
+                isSyncing = false
+            }
+        }
+
+        do {
+            var streetCode = storage.loadStreetCode()
+            if streetCode.isEmpty, let cachedStreet = currentHouse?.streetCode, !cachedStreet.isEmpty {
+                streetCode = cachedStreet
+                storage.saveStreetCode(streetCode)
+            }
+            if streetCode.isEmpty {
+                if let fetchedStreet = try? await apiClient.fetchMainStreetCode(), !fetchedStreet.isEmpty {
+                    streetCode = fetchedStreet
+                    storage.saveStreetCode(streetCode)
+                }
+            }
+
+            let userDetail = try await apiClient.fetchUserDetail()
+            guard requestId == dashboardRequestId else { return }
+
+            if !userDetail.mainStreetCode.isEmpty {
+                streetCode = userDetail.mainStreetCode
+                storage.saveStreetCode(streetCode)
+            }
+
+            let resolvedMainHouse = userDetail.toMainHouse(fallbackStreetCode: streetCode)
+                ?? HouseInfo(
+                    houseCode: "",
+                    houseName: "默认房屋",
+                    buildingCode: "",
+                    buildingName: "",
+                    projectCode: "",
+                    projectName: "当前社区",
+                    streetCode: streetCode
+                )
+
+            let activeSelection: HouseInfo?
+            if let explicit = selectedHouse {
+                activeSelection = explicit
+            } else if let prevMain = mainHouse,
+                      let prevCurrent = currentHouse,
+                      prevMain.isSameHouse(as: resolvedMainHouse),
+                      !prevCurrent.isSameHouse(as: prevMain) {
+                activeSelection = prevCurrent
+            } else {
+                activeSelection = nil
+            }
+
+            let requestHouse = activeSelection ?? resolvedMainHouse
+            let projectCode = !requestHouse.projectCode.isEmpty
+                ? requestHouse.projectCode
+                : resolvedMainHouse.projectCode
+            if !projectCode.isEmpty {
+                storage.saveProjectCode(projectCode)
+            }
+
+            let resolvedMobile = !userDetail.mobile.isEmpty
+                ? userDetail.mobile
+                : (!displayUserMobile.isEmpty ? displayUserMobile : "")
+            let resolvedDisplayName = !userDetail.bestDisplayName.isEmpty
+                ? userDetail.bestDisplayName
+                : displayUserName
+
+            let hasHouse = !requestHouse.projectCode.isEmpty && !requestHouse.houseCode.isEmpty
+
+            async let housesTask: [HouseInfo] = {
+                guard !projectCode.isEmpty else { return [] }
+                return (try? await self.apiClient.fetchProjectHouses(projectCode: projectCode, streetCode: streetCode)) ?? []
+            }()
+
+            async let easygoTask: [EasygoDeviceDTO] = {
+                guard hasHouse else { return [] }
+                return (try? await self.apiClient.fetchEasygoDevices(
+                    buildingCode: requestHouse.buildingCode,
+                    houseCode: requestHouse.houseCode,
+                    projectCode: requestHouse.projectCode
+                )) ?? []
+            }()
+
+            async let yundingTask: [YdDeviceDTO] = {
+                (try? await self.apiClient.fetchYundingDevices(projectCode: requestHouse.projectCode)) ?? []
+            }()
+
+            async let wanruiTask: [WrDeviceDTO] = {
+                guard hasHouse && !resolvedMobile.isEmpty else { return [] }
+                return (try? await self.apiClient.fetchAcsAuthList(
+                    propertyCode: requestHouse.houseCode,
+                    projectCode: requestHouse.projectCode,
+                    userName: resolvedMobile
+                )) ?? []
+            }()
+
+            let (fetchedHouses, easygoDtos, yundingDtos, wrDtos) = await (housesTask, easygoTask, yundingTask, wanruiTask)
+            guard requestId == dashboardRequestId else { return }
+
+            let finalHouses = fetchedHouses.isEmpty ? [resolvedMainHouse] : fetchedHouses
+            let activeHouse: HouseInfo
+            if let activeSelection {
+                activeHouse = finalHouses.first(where: { $0.isSameHouse(as: activeSelection) }) ?? activeSelection
+            } else {
+                activeHouse = finalHouses.first(where: { $0.houseCode == resolvedMainHouse.houseCode }) ?? finalHouses.first ?? resolvedMainHouse
+            }
+
+            let favoriteKeys = storage.loadFavoriteKeys(projectCode: activeHouse.projectCode)
+            var deduplicatedOrder: [String] = []
+            var deduplicatedMap: [String: AccessDevice] = [:]
+
+            func appendIfNeeded(_ device: AccessDevice) {
+                guard deduplicatedMap[device.uniqueKey] == nil else { return }
+                deduplicatedOrder.append(device.uniqueKey)
+                deduplicatedMap[device.uniqueKey] = device
+            }
+
+            for dto in easygoDtos {
+                let device = dto.toDomain(
+                    currentHouse: activeHouse,
+                    isFavorite: favoriteKeys.contains("easygo:\(!dto.deviceCode.isEmpty ? dto.deviceCode : dto.deviceId)")
+                )
+                if device.code.isEmpty && device.deviceId.isEmpty { continue }
+                appendIfNeeded(device)
+            }
+
+            for dto in wrDtos {
+                let device = dto.toDomain(
+                    currentHouse: activeHouse,
+                    isFavorite: favoriteKeys.contains("wr:\(dto.devId)")
+                )
+                if device.code.isEmpty { continue }
+                appendIfNeeded(device)
+            }
+
+            for dto in yundingDtos {
+                let device = dto.toDomain(
+                    currentHouse: activeHouse,
+                    isFavorite: favoriteKeys.contains("yd:\(dto.uuid)")
+                )
+                if device.code.isEmpty { continue }
+                appendIfNeeded(device)
+            }
+
+            let mergedDevices = deduplicatedOrder.compactMap { deduplicatedMap[$0] }
+            let sortedDevices = Self.applyFavoritesAndSort(mergedDevices, favoriteKeys: favoriteKeys)
+
+            self.mainHouse = resolvedMainHouse
+            self.currentHouse = activeHouse
+            self.houses = finalHouses
+            self.devices = sortedDevices
+            self.userMobile = resolvedMobile
+            self.userDisplayName = resolvedDisplayName
+
+            let dashboard = CachedWatchDashboard(
+                currentHouse: activeHouse,
+                mainHouse: resolvedMainHouse,
+                houses: finalHouses,
+                devices: sortedDevices,
+                userMobile: resolvedMobile,
+                userDisplayName: resolvedDisplayName,
+                updatedAt: Date()
+            )
+            storage.saveDashboard(dashboard)
+        } catch {
+            if !silent {
+                showBanner(isSuccess: false, message: error.localizedDescription)
+                WKInterfaceDevice.current().play(.failure)
+            }
+        }
+    }
+
+    // MARK: - House & Favorites
+
+    func selectHouse(_ house: HouseInfo) async {
+        currentHouse = house
+        if !house.projectCode.isEmpty {
+            storage.saveProjectCode(house.projectCode)
+        }
+        await refreshDashboard(selectedHouse: house, silent: false)
+    }
+
+    func toggleFavorite(_ device: AccessDevice) {
+        let projectCode = currentHouse?.projectCode ?? device.projectCode ?? ""
+        var favoriteKeys = storage.loadFavoriteKeys(projectCode: projectCode)
+        if favoriteKeys.contains(device.uniqueKey) {
+            favoriteKeys.remove(device.uniqueKey)
+        } else {
+            favoriteKeys.insert(device.uniqueKey)
+        }
+        storage.saveFavoriteKeys(favoriteKeys, projectCode: projectCode)
+
+        let updated = Self.applyFavoritesAndSort(devices, favoriteKeys: favoriteKeys)
+        self.devices = updated
+        if let activeHouse = currentHouse {
+            let dashboard = CachedWatchDashboard(
+                currentHouse: activeHouse,
+                mainHouse: mainHouse,
+                houses: houses,
+                devices: updated,
+                userMobile: userMobile,
+                userDisplayName: userDisplayName,
+                updatedAt: Date()
+            )
+            storage.saveDashboard(dashboard)
+        }
+        WKInterfaceDevice.current().play(.click)
+    }
+
+    // MARK: - Remote Door Open
+
+    func openDoor(_ device: AccessDevice) async {
+        guard openingDeviceKey == nil else { return }
+
+        if !device.supportsRemote {
+            showBanner(
+                isSuccess: false,
+                message: "该门禁仅支持蓝牙开门，手表蓝牙功能将在后续版本支持"
+            )
+            WKInterfaceDevice.current().play(.failure)
+            return
+        }
+
+        openingDeviceKey = device.uniqueKey
+        defer { openingDeviceKey = nil }
+
+        do {
+            try await executeRemoteOpen(for: device)
+            WKInterfaceDevice.current().play(.success)
+            showBanner(isSuccess: true, message: "「\(device.name)」开门成功")
+        } catch let apiError as ZhuzherApiError where apiError.isSessionExpired {
+            // 遇到 401/会话过期时，尝试从 Worker 同步/刷新一次会话后再重试
+            let recovered = await syncCloudSessionAndRefreshIfNeeded(force: true, silent: true)
+            if recovered, let activeSession = session, !activeSession.token.isExpired {
+                do {
+                    try await executeRemoteOpen(for: device)
+                    WKInterfaceDevice.current().play(.success)
+                    showBanner(isSuccess: true, message: "「\(device.name)」开门成功")
+                    return
+                } catch {
+                    WKInterfaceDevice.current().play(.failure)
+                    showBanner(isSuccess: false, message: error.localizedDescription)
+                    return
+                }
+            }
+            WKInterfaceDevice.current().play(.failure)
+            showBanner(isSuccess: false, message: "会话已过期，请在手机 App 重新同步")
+        } catch {
+            WKInterfaceDevice.current().play(.failure)
+            showBanner(isSuccess: false, message: error.localizedDescription)
+        }
+    }
+
+    private func executeRemoteOpen(for device: AccessDevice) async throws {
+        switch device.vendor {
+        case .easygo:
+            try await apiClient.openEasygoRemote(deviceCode: device.code)
+
+        case .wanrui:
+            let mobile = displayUserMobile
+            guard !mobile.isEmpty else {
+                throw ZhuzherApiError(code: -1, message: "缺少手机号，请先同步门禁信息")
+            }
+            let buildingCode = device.buildingCode ?? currentHouse?.buildingCode ?? ""
+            let propertyCode = device.houseCode ?? currentHouse?.houseCode ?? ""
+            let projectCode = device.projectCode ?? currentHouse?.projectCode ?? ""
+            try await apiClient.openWanruiRemote(
+                userName: mobile,
+                devId: device.code,
+                buildingCode: buildingCode,
+                propertyCode: propertyCode,
+                projectCode: projectCode
+            )
+
+        case .yunding:
+            try await apiClient.openYundingRemote(uuid: device.code)
+        }
+    }
+
+    // MARK: - Local-Only Unpair
+
+    func unpairLocal() {
+        bannerDismissTask?.cancel()
+        storage.clearLocalPairing()
+        apiClient.reloadCookiesFromStorage()
+
+        isPaired = false
+        config = nil
+        session = nil
+        currentHouse = nil
+        mainHouse = nil
+        houses = []
+        devices = []
+        userMobile = ""
+        userDisplayName = ""
+        pairingError = nil
+        statusBanner = nil
+        openingDeviceKey = nil
+        isSyncing = false
+        WKInterfaceDevice.current().play(.click)
+    }
+
+    // MARK: - Helpers
+
+    private func makeUpdatedConfig(
+        _ base: CloudSyncConfig,
+        from snapshot: CloudSessionSnapshot
+    ) -> CloudSyncConfig {
+        CloudSyncConfig(
+            workerUrl: base.workerUrl,
+            secret: base.secret,
+            syncedVersion: snapshot.version,
+            lastSyncedAt: Date(),
+            lastRefreshedAt: Date(timeIntervalSince1970: TimeInterval(snapshot.lastRefreshedAt)),
+            lastRefreshStatus: snapshot.lastRefreshStatus,
+            lastRefreshErrorCode: snapshot.lastRefreshErrorCode
+        )
+    }
+
+    private func applySnapshot(_ snapshot: CloudSessionSnapshot, config: CloudSyncConfig) {
+        storage.applyCloudSession(snapshot, config: config)
+        apiClient.reloadCookiesFromStorage()
+        self.config = config
+        self.session = snapshot
+        self.isPaired = true
+        if !snapshot.mobile.isEmpty {
+            self.userMobile = snapshot.mobile
+        }
+        if !snapshot.nickname.isEmpty && self.userDisplayName.isEmpty {
+            self.userDisplayName = snapshot.nickname
+        }
+    }
+
+    private func showBanner(isSuccess: Bool, message: String, isInfo: Bool = false) {
+        bannerDismissTask?.cancel()
+        statusBanner = WatchStatusBanner(isSuccess: isSuccess, message: message, isInfo: isInfo)
+        let dismissDelayNs: UInt64 = isSuccess ? 3_500_000_000 : 4_500_000_000
+        bannerDismissTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: dismissDelayNs)
+            guard !Task.isCancelled else { return }
+            self?.statusBanner = nil
+        }
+    }
+
+    private static func applyFavoritesAndSort(
+        _ list: [AccessDevice],
+        favoriteKeys: Set<String>
+    ) -> [AccessDevice] {
+        var favorites: [AccessDevice] = []
+        var others: [AccessDevice] = []
+        for var item in list {
+            item.isFavorite = favoriteKeys.contains(item.uniqueKey)
+            if item.isFavorite {
+                favorites.append(item)
+            } else {
+                others.append(item)
+            }
+        }
+        return favorites + others
+    }
 }
