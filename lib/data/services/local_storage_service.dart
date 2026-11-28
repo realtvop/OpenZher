@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../domain/models/access_device.dart';
 import '../../domain/models/auto_unlock_settings.dart';
+import '../../domain/models/cloud_sync.dart';
 import '../../domain/models/house_info.dart';
 import '../models/access_metadata_cache.dart';
 import '../models/api_models.dart';
@@ -18,6 +19,8 @@ class LocalStorageService {
   static const String _keyProjectCode = 'current_project_code';
   static const String _keyStreetCode = 'current_street_code';
   static const String _keyCookies = 'http_cookie_jar';
+  static const String _keyCloudSyncConfig = 'cloud_sync_config_v1';
+  static const String _keySharedDeviceProfile = 'cloud_shared_device_profile_v1';
   static const String _keyAccessMetadata = 'access_metadata_cache_v1';
   static const String _keyAutoUnlockSettings = 'auto_unlock_settings_v1';
   static const String _keyUpdateLastCheckedAt = 'app_update_last_checked_at_v1';
@@ -48,6 +51,109 @@ class LocalStorageService {
     final generated = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
     _prefs.setString(_keyUserUuid, generated);
     return generated;
+  }
+
+  CloudSyncConfig? getCloudSyncConfig() {
+    try {
+      final raw = _prefs.getString(_keyCloudSyncConfig);
+      if (raw == null) return null;
+      final config = CloudSyncConfig.fromJson(
+        jsonDecode(raw) as Map<String, dynamic>,
+      );
+      return config.normalizedBaseUri != null &&
+              CloudSyncConfig.validateSecret(config.secret) == null
+          ? config
+          : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveCloudSyncConfig(CloudSyncConfig config) =>
+      _writeCloudPreferences({_keyCloudSyncConfig: jsonEncode(config.toJson())});
+
+  Future<void> clearCloudSyncConfig() =>
+      _writeCloudPreferences({_keyCloudSyncConfig: null});
+
+  SharedDeviceProfile? getSharedDeviceProfile() {
+    try {
+      final raw = _prefs.getString(_keySharedDeviceProfile);
+      if (raw == null) return null;
+      final profile = SharedDeviceProfile.fromJson(
+        jsonDecode(raw) as Map<String, dynamic>,
+      );
+      return profile.isValid ? profile : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveSharedDeviceProfile(SharedDeviceProfile profile) =>
+      _writeCloudPreferences({
+        _keySharedDeviceProfile: jsonEncode(profile.toJson()),
+      });
+
+  Future<void> clearSharedDeviceProfile() =>
+      _writeCloudPreferences({_keySharedDeviceProfile: null});
+
+  bool get isCloudSyncEnabled => getCloudSyncConfig() != null;
+
+  String getEffectiveDeviceUuid() =>
+      getSharedDeviceProfile()?.deviceUuid ?? getOrCreateDeviceUuid();
+
+  Future<void> clearCloudSyncState() async {
+    await clearSession();
+    await clearCloudSyncConfig();
+    await clearSharedDeviceProfile();
+  }
+
+  Future<void> applyCloudSession(
+    CloudSessionSnapshot snapshot,
+    CloudSyncConfig config, {
+    String? previousUserId,
+  }) async {
+    final v1Token = snapshot.v1Token;
+    final switchedUser =
+        (previousUserId ?? getTokenData()?.userId) != snapshot.token.userId;
+    final projectCode = getProjectCode();
+    await _writeCloudPreferences({
+      _keySharedDeviceProfile: jsonEncode(snapshot.deviceProfile.toJson()),
+      _keyUserToken: jsonEncode(snapshot.token.toJson()),
+      _keyV1Token: v1Token == null ? null : jsonEncode(v1Token.toJson()),
+      _keyCookies: jsonEncode(snapshot.cookies),
+      _keyUserMobile: snapshot.mobile,
+      _keyUserNickname: snapshot.nickname,
+      _keyCloudSyncConfig: jsonEncode(config.toJson()),
+      if (switchedUser) ...{
+        _keyProjectCode: null,
+        _keyStreetCode: null,
+        _keyAccessMetadata: null,
+        if (projectCode.isNotEmpty) '$_prefixQrCode$projectCode': null,
+      },
+    });
+  }
+
+  Future<void> _writeCloudPreferences(Map<String, String?> values) async {
+    final previous = {for (final key in values.keys) key: _prefs.getString(key)};
+    Future<void> write(Map<String, String?> entries) async {
+      // SharedPreferences changes its in-memory values synchronously.
+      final results = await Future.wait(
+        entries.entries.map((entry) {
+          final value = entry.value;
+          return value == null
+              ? _prefs.remove(entry.key)
+              : _prefs.setString(entry.key, value);
+        }),
+      );
+      if (results.contains(false)) throw StateError('云端会话写入失败');
+    }
+
+    try {
+      await write(values);
+    } catch (_) {
+      await write(previous);
+      rethrow;
+    }
   }
 
   TokenDataDto? getTokenData() {

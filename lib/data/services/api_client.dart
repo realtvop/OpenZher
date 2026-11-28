@@ -28,6 +28,20 @@ class ZhuzherApiClient {
     _cookieJar = _storage.loadCookies();
   }
 
+  DeviceInfo get localDeviceInfo => _deviceInfo;
+
+  DeviceInfo get _effectiveDeviceInfo {
+    final profile = _storage.getSharedDeviceProfile();
+    if (profile == null) return _deviceInfo;
+    return DeviceInfo(model: profile.model, osVersion: profile.osVersion);
+  }
+
+  void reloadCookiesFromStorage() {
+    _cookieJar
+      ..clear()
+      ..addAll(_storage.loadCookies());
+  }
+
   /// §1.2 Builds standard Zhuzher headers for a request.
   Map<String, String> _buildHeaders({
     required Uri uri,
@@ -36,7 +50,8 @@ class ZhuzherApiClient {
     bool deviceEncryptSign = false,
     String? overrideProjectCode,
   }) {
-    final deviceId = _storage.getOrCreateDeviceUuid();
+    final deviceId = _storage.getEffectiveDeviceUuid();
+    final deviceInfo = _effectiveDeviceInfo;
     final timestampMs = DateTime.now().millisecondsSinceEpoch.toString();
     final projectCode = overrideProjectCode ?? _storage.getProjectCode();
     final streetCode = _storage.getStreetCode();
@@ -48,7 +63,7 @@ class ZhuzherApiClient {
       'X-Device-ID': deviceId,
       'X-Timestamp': timestampMs,
       'User-Agent': 'Zhuzher-${ZhuzherCrypto.platformName}-'
-          '${ZhuzherCrypto.appVersionName}-${_deviceInfo.model}-${_deviceInfo.osVersion}',
+          '${ZhuzherCrypto.appVersionName}-${deviceInfo.model}-${deviceInfo.osVersion}',
       'Zhuzher-Project-Code': includeAuth ? projectCode : '',
     };
 
@@ -236,7 +251,8 @@ class ZhuzherApiClient {
   /// Appendix D.1 & Transaction [613]: Report device info with X-Sign to prevent 999001 risk control.
   Future<void> reportDeviceTrust(String userId) async {
     final uri = Uri.parse('$apiBaseUrl/jtouch/api/report/v2');
-    final deviceId = _storage.getOrCreateDeviceUuid();
+    final deviceId = _storage.getEffectiveDeviceUuid();
+    final deviceInfo = _effectiveDeviceInfo;
     final body = jsonEncode({
       'push_type': 0,
       'app_type': 0,
@@ -245,9 +261,9 @@ class ZhuzherApiClient {
       'push_id': deviceId.substring(0, min(19, deviceId.length)),
       'device_token': deviceId,
       'os_type': 1,
-      'os_version': _deviceInfo.osVersion,
+      'os_version': deviceInfo.osVersion,
       'system_enable': 0,
-      'model': _deviceInfo.model,
+      'model': deviceInfo.model,
     });
     final response = await _httpClient.post(
       uri,

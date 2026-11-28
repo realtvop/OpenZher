@@ -10,6 +10,7 @@ import 'data/services/api_client.dart';
 import 'data/services/app_info_service.dart';
 import 'data/services/app_update_service.dart';
 import 'data/services/ble_door_service.dart';
+import 'data/services/cloud_sync_client.dart';
 import 'data/services/device_info_service.dart';
 import 'data/services/local_storage_service.dart';
 import 'data/services/location_service.dart';
@@ -37,6 +38,7 @@ Future<void> main() async {
   final authRepository = AuthRepository(
     apiClient: apiClient,
     storage: storage,
+    cloudSyncClient: CloudSyncClient(),
   );
   final accessRepository = AccessRepository(
     apiClient: apiClient,
@@ -96,24 +98,33 @@ class _ZhuzherAppState extends State<ZhuzherApp> {
     super.initState();
     _session = widget.initialSession;
     _rebuildViewModels();
-    if (_session?.shouldRefresh == true) {
+    if (_session != null &&
+        (widget.authRepository.isCloudSyncMode || _session!.shouldRefresh)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        unawaited(_refreshSessionAfterFirstFrame());
+        if (mounted) unawaited(_syncOrRefreshAfterFirstFrame());
       });
     }
   }
 
-  Future<void> _refreshSessionAfterFirstFrame() async {
+  Future<void> _syncOrRefreshAfterFirstFrame() async {
+    final home = _homeViewModel;
+    // Cloud refresh first pulls the Worker snapshot, even for fresh tokens.
     final refreshed = await widget.authRepository.refreshSessionIfNeeded();
-    if (!mounted) return;
+    if (!mounted || !identical(home, _homeViewModel)) return;
 
     if (refreshed == null) {
-      if (_session != null) _handleLoggedOut();
+      if (_session != null) {
+        widget.accessRepository.clearCachedState();
+        _handleLoggedOut();
+      }
       return;
     }
-    if (_session?.userId == refreshed.userId) {
-      setState(() => _session = refreshed);
+    if (_session?.userId != refreshed.userId) {
+      widget.accessRepository.clearCachedState();
+      _handleLoginSuccess(refreshed);
+      return;
     }
+    setState(() => _session = refreshed);
   }
 
   void _rebuildViewModels() {
@@ -185,7 +196,7 @@ class _ZhuzherAppState extends State<ZhuzherApp> {
                 onLoginSuccess: _handleLoginSuccess,
               )
             : HomeScreen(
-                key: const ValueKey('home_screen'),
+                key: ValueKey(('home_screen', _session!.userId)),
                 viewModel: _homeViewModel!,
                 onLoggedOut: _handleLoggedOut,
               ),

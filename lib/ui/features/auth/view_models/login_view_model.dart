@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../../../data/models/api_models.dart';
 import '../../../../data/repositories/auth_repository.dart';
+import '../../../../domain/models/cloud_sync.dart';
 import '../../../../domain/models/user_session.dart';
 
 class LoginViewModel extends ChangeNotifier {
@@ -16,6 +17,13 @@ class LoginViewModel extends ChangeNotifier {
   String? _codeErrorMessage;
   String? _statusMessage;
   Timer? _countdownTimer;
+  AuthMode _authMode = AuthMode.local;
+  bool _isConnectingCloud = false;
+  bool _isCloudConnectedEmpty = false;
+  String? _workerUrlErrorMessage;
+  String? _secretErrorMessage;
+  String? _cloudErrorMessage;
+  bool _isDisposed = false;
 
   LoginViewModel({required this.authRepository});
 
@@ -27,6 +35,92 @@ class LoginViewModel extends ChangeNotifier {
   String? get codeErrorMessage => _codeErrorMessage;
   String? get errorMessage => _phoneErrorMessage ?? _codeErrorMessage;
   String? get statusMessage => _statusMessage;
+  AuthMode get authMode => _authMode;
+  bool get isConnectingCloud => _isConnectingCloud;
+  bool get isCloudConnectedEmpty => _isCloudConnectedEmpty;
+  String? get workerUrlErrorMessage => _workerUrlErrorMessage;
+  String? get secretErrorMessage => _secretErrorMessage;
+  String? get cloudErrorMessage => _cloudErrorMessage;
+
+  void setAuthMode(AuthMode mode) {
+    if (_authMode == mode || _isConnectingCloud || _isLoggingIn) return;
+    _authMode = mode;
+    resetCloudConnection();
+  }
+
+  ({String workerUrl, String secret})? parsePairingInput(String raw) =>
+      CloudSyncConfig.tryParsePairingInput(raw);
+
+  void resetCloudConnection() {
+    _isCloudConnectedEmpty = false;
+    _workerUrlErrorMessage = null;
+    _secretErrorMessage = null;
+    _cloudErrorMessage = null;
+    notifyListeners();
+  }
+
+  bool _validateCloudConnection(String workerUrl, String secret) {
+    _workerUrlErrorMessage = CloudSyncConfig.validateWorkerUrl(workerUrl);
+    _secretErrorMessage = CloudSyncConfig.validateSecret(secret);
+    _cloudErrorMessage = null;
+    final valid = _workerUrlErrorMessage == null && _secretErrorMessage == null;
+    if (!valid) notifyListeners();
+    return valid;
+  }
+
+  Future<UserSession?> connectCloudSync({
+    required String rawWorkerUrl,
+    required String rawSecret,
+  }) async {
+    if (_isConnectingCloud || _isLoggingIn) return null;
+    _isCloudConnectedEmpty = false;
+    if (!_validateCloudConnection(rawWorkerUrl, rawSecret)) return null;
+
+    _isConnectingCloud = true;
+    notifyListeners();
+    try {
+      final result = await authRepository.connectCloudSync(
+        workerUrl: rawWorkerUrl,
+        secret: rawSecret,
+      );
+      _isCloudConnectedEmpty =
+          result.outcome == CloudConnectOutcome.connectedEmpty;
+      return result.session;
+    } on CloudSyncException catch (error) {
+      _cloudErrorMessage = error.message;
+      return null;
+    } catch (_) {
+      _cloudErrorMessage = '连接 Worker 失败';
+      return null;
+    } finally {
+      _isConnectingCloud = false;
+      if (!_isDisposed) notifyListeners();
+    }
+  }
+
+  Future<UserSession?> loginAndInitializeCloudSync({
+    required String rawWorkerUrl,
+    required String rawSecret,
+    required String rawPhone,
+    required String rawSmsCode,
+  }) async {
+    if (_isConnectingCloud || _isLoggingIn) return null;
+    if (!_validateCloudConnection(rawWorkerUrl, rawSecret)) return null;
+    return _submitLogin(
+      rawPhone: rawPhone,
+      rawSmsCode: rawSmsCode,
+      action: (phone, smsCode) async {
+        final session = await authRepository.initializeCloudSyncWithLogin(
+          workerUrl: rawWorkerUrl,
+          secret: rawSecret,
+          phone: phone,
+          smsCode: smsCode,
+        );
+        _isCloudConnectedEmpty = false;
+        return session;
+      },
+    );
+  }
 
   void clearMessages() {
     if (_phoneErrorMessage != null ||
@@ -79,6 +173,16 @@ class LoginViewModel extends ChangeNotifier {
   Future<UserSession?> login({
     required String rawPhone,
     required String rawSmsCode,
+  }) => _submitLogin(
+    rawPhone: rawPhone,
+    rawSmsCode: rawSmsCode,
+    action: (phone, code) => authRepository.login(phone: phone, smsCode: code),
+  );
+
+  Future<UserSession?> _submitLogin({
+    required String rawPhone,
+    required String rawSmsCode,
+    required Future<UserSession> Function(String phone, String code) action,
   }) async {
     final phone = rawPhone.trim();
     final smsCode = rawSmsCode.trim();
@@ -103,11 +207,10 @@ class LoginViewModel extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final session = await authRepository.login(
-        phone: phone,
-        smsCode: smsCode,
-      );
-      return session;
+      return await action(phone, smsCode);
+    } on CloudSyncException catch (e) {
+      _cloudErrorMessage = e.message;
+      return null;
     } on ApiException catch (e) {
       _codeErrorMessage = e.message;
       return null;
@@ -116,7 +219,7 @@ class LoginViewModel extends ChangeNotifier {
       return null;
     } finally {
       _isLoggingIn = false;
-      notifyListeners();
+      if (!_isDisposed) notifyListeners();
     }
   }
 
@@ -142,6 +245,7 @@ class LoginViewModel extends ChangeNotifier {
 
   @override
   void dispose() {
+    _isDisposed = true;
     _countdownTimer?.cancel();
     super.dispose();
   }

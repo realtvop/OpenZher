@@ -10,6 +10,7 @@ import '../../../../data/services/location_service.dart';
 import '../../../../domain/models/access_device.dart';
 import '../../../../domain/models/app_update.dart';
 import '../../../../domain/models/auto_unlock_settings.dart';
+import '../../../../domain/models/cloud_sync.dart';
 import '../../../../domain/models/house_info.dart';
 import '../../../../domain/models/open_result.dart';
 import '../../../../domain/models/qr_pass.dart';
@@ -81,6 +82,7 @@ class HomeViewModel extends ChangeNotifier {
   bool _isCheckingUpdate = false;
   bool _hasCheckedUpdateSilently = false;
   bool _isDisposed = false;
+  bool _isSyncingCloud = false;
 
   StreamSubscription<List<DiscoveredBlePeripheral>>? _blePeripheralsSub;
   StreamSubscription<bool>? _bleScanningSub;
@@ -118,6 +120,9 @@ class HomeViewModel extends ChangeNotifier {
       _updateService?.currentVersion ?? AppVersion.unknown;
   AppReleaseInfo? get availableUpdate => _availableUpdate;
   bool get isCheckingUpdate => _isCheckingUpdate;
+  bool get isCloudSyncMode => _authRepository.isCloudSyncMode;
+  CloudSyncConfig? get cloudSyncConfig => _authRepository.cloudSyncConfig;
+  bool get isSyncingCloud => _isSyncingCloud;
 
   bool hasSavedDoorLocation(String deviceKey) =>
       _autoUnlockSettings.doorLocations.containsKey(deviceKey);
@@ -653,10 +658,72 @@ class HomeViewModel extends ChangeNotifier {
     await _updateService?.ignoreRelease(release);
   }
 
-  Future<void> logout() async {
+  Future<CloudManualSyncResult> syncCloudSessionNow() async {
+    final previous = cloudSyncConfig;
+    if (previous == null) {
+      return const CloudManualSyncResult(
+        status: CloudManualSyncStatus.failed,
+        message: '尚未启用云同步',
+      );
+    }
+    if (_isSyncingCloud) {
+      return const CloudManualSyncResult(
+        status: CloudManualSyncStatus.failed,
+        message: '正在同步，请稍候',
+      );
+    }
+
+    _isSyncingCloud = true;
+    notifyListeners();
+    try {
+      final session = await _authRepository.syncCloudSession(
+        force: true,
+        throwOnError: true,
+      );
+      if (!isCloudSyncMode) {
+        await _accessRepository.stopBleScan();
+        _accessRepository.clearCachedState();
+        return const CloudManualSyncResult(
+          status: CloudManualSyncStatus.sessionCleared,
+          message: '云端会话已清除',
+        );
+      }
+      final current = cloudSyncConfig;
+      final unchanged = current?.syncedVersion == previous.syncedVersion &&
+          current?.lastRefreshStatus == previous.lastRefreshStatus &&
+          current?.lastRefreshErrorCode == previous.lastRefreshErrorCode;
+      return CloudManualSyncResult(
+        status: unchanged
+            ? CloudManualSyncStatus.upToDate
+            : CloudManualSyncStatus.synced,
+        message: unchanged ? '会话已是最新' : '云端会话已同步',
+        session: session,
+      );
+    } on CloudSyncException catch (error) {
+      return CloudManualSyncResult(
+        status: CloudManualSyncStatus.failed,
+        message: error.message,
+      );
+    } catch (_) {
+      return const CloudManualSyncResult(
+        status: CloudManualSyncStatus.failed,
+        message: '同步云端会话失败',
+      );
+    } finally {
+      _isSyncingCloud = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> logout({CloudLogoutScope scope = CloudLogoutScope.localOnly}) async {
     await _accessRepository.stopBleScan();
-    await _authRepository.logout();
+    await _authRepository.logout(scope: scope);
     _accessRepository.clearCachedState();
+  }
+
+  @override
+  void notifyListeners() {
+    if (!_isDisposed) super.notifyListeners();
   }
 
   @override

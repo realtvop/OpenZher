@@ -1,20 +1,34 @@
+import '../../domain/models/cloud_sync.dart';
 import '../../domain/models/user_session.dart';
 import '../services/api_client.dart';
+import '../services/cloud_sync_client.dart';
 import '../services/local_storage_service.dart';
 
 class AuthRepository {
   final ZhuzherApiClient _apiClient;
   final LocalStorageService _storage;
+  final CloudSyncClient _cloudSyncClient;
 
   UserSession? _currentSession;
+  Future<void> _sessionOperation = Future.value();
 
   AuthRepository({
     required ZhuzherApiClient apiClient,
     required LocalStorageService storage,
+    CloudSyncClient? cloudSyncClient,
   }) : _apiClient = apiClient,
-       _storage = storage;
+       _storage = storage,
+       _cloudSyncClient = cloudSyncClient ?? CloudSyncClient();
 
   UserSession? get currentSession => _currentSession;
+  bool get isCloudSyncMode => _storage.isCloudSyncEnabled;
+  CloudSyncConfig? get cloudSyncConfig => _storage.getCloudSyncConfig();
+
+  Future<T> _runSessionOperation<T>(Future<T> Function() operation) {
+    final result = _sessionOperation.then((_) => operation());
+    _sessionOperation = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
 
   /// Restores persisted session state without performing network I/O.
   ///
@@ -44,7 +58,12 @@ class AuthRepository {
   }
 
   /// Refreshes the current session only when it is close to expiry.
-  Future<UserSession?> refreshSessionIfNeeded() async {
+  Future<UserSession?> refreshSessionIfNeeded() => _runSessionOperation(() {
+    if (isCloudSyncMode) return _refreshCloudSessionIfNeeded();
+    return _refreshLocalSessionIfNeeded();
+  });
+
+  Future<UserSession?> _refreshLocalSessionIfNeeded() async {
     final session = _currentSession;
     if (session == null || !session.shouldRefresh) return session;
 
@@ -84,7 +103,13 @@ class AuthRepository {
   }
 
   /// §2.3 & §2.4 Login with phone + SMS code, save v3 token, fetch v1 token, and report device.
-  Future<UserSession> login({
+  Future<UserSession> login({required String phone, required String smsCode}) =>
+      _runSessionOperation(() async {
+        if (isCloudSyncMode) await _clearCloudSession();
+        return _currentSession = await _login(phone: phone, smsCode: smsCode);
+      });
+
+  Future<UserSession> _login({
     required String phone,
     required String smsCode,
   }) async {
@@ -110,18 +135,231 @@ class AuthRepository {
       // Non-fatal telemetry report
     }
 
-    final session = tokenDto.toDomain(
-      v1AccessToken: v1Access,
-      mobile: phone.trim(),
+    return tokenDto.toDomain(v1AccessToken: v1Access, mobile: phone.trim());
+  }
+
+  Future<CloudConnectResult> connectCloudSync({
+    required String workerUrl,
+    required String secret,
+  }) => _runSessionOperation(() async {
+    final config = _validatedConfig(workerUrl, secret);
+    final result = await _cloudSyncClient.fetchSession(
+      workerUrl: config.workerUrl,
+      secret: config.secret,
     );
-    _currentSession = session;
-    return session;
+    final snapshot = result.snapshot;
+    if (snapshot == null) {
+      return CloudConnectResult(
+        outcome: CloudConnectOutcome.connectedEmpty,
+        config: config,
+      );
+    }
+    final savedConfig = _configForSnapshot(config, snapshot);
+    final session = await _applyCloudSnapshot(snapshot, savedConfig);
+    return CloudConnectResult(
+      outcome: CloudConnectOutcome.connectedWithSession,
+      config: savedConfig,
+      session: session,
+    );
+  });
+
+  Future<UserSession> initializeCloudSyncWithLogin({
+    required String workerUrl,
+    required String secret,
+    required String phone,
+    required String smsCode,
+  }) => _runSessionOperation(() async {
+    final config = _validatedConfig(workerUrl, secret);
+    final previousUserId = _storage.getTokenData()?.userId;
+    final deviceInfo = _apiClient.localDeviceInfo;
+    await _storage.clearSharedDeviceProfile();
+    try {
+      final session = await _login(phone: phone, smsCode: smsCode);
+      final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final snapshot = CloudSessionSnapshot(
+        version: 0,
+        updatedAt: nowSec,
+        lastRefreshedAt: nowSec,
+        lastRefreshStatus: CloudRefreshStatus.ok,
+        deviceProfile: SharedDeviceProfile(
+          deviceUuid: _storage.getOrCreateDeviceUuid(),
+          model: deviceInfo.model,
+          osVersion: deviceInfo.osVersion,
+        ),
+        token: _storage.getTokenData()!,
+        v1Token: session.v1AccessToken == null
+            ? null
+            : _storage.getV1TokenData(),
+        cookies: _storage.loadCookies(),
+        mobile: phone.trim(),
+        nickname: previousUserId == session.userId
+            ? _storage.getUserNickname()
+            : '',
+      );
+      final saved = await _cloudSyncClient.putSession(
+        workerUrl: config.workerUrl,
+        secret: config.secret,
+        snapshot: snapshot,
+        expectedVersion: 0,
+      );
+      return await _applyCloudSnapshot(
+        saved,
+        _configForSnapshot(config, saved),
+        previousUserId: previousUserId ?? '',
+      );
+    } catch (_) {
+      try {
+        await _storage.clearSession();
+      } finally {
+        _apiClient.reloadCookiesFromStorage();
+        _currentSession = null;
+      }
+      rethrow;
+    }
+  });
+
+  Future<UserSession?> syncCloudSession({
+    bool force = false,
+    bool throwOnError = false,
+  }) => _runSessionOperation(
+    () => _syncCloudSession(force: force, throwOnError: throwOnError),
+  );
+
+  Future<UserSession?> _syncCloudSession({
+    bool force = false,
+    bool throwOnError = false,
+  }) async {
+    final config = cloudSyncConfig;
+    if (config == null) return _currentSession;
+
+    try {
+      final result = await _cloudSyncClient.fetchSession(
+        workerUrl: config.workerUrl,
+        secret: config.secret,
+        ifNoneMatchVersion: force ? null : config.syncedVersion,
+      );
+      if (result.isNotModified) {
+        await _storage.saveCloudSyncConfig(
+          config.copyWith(lastSyncedAt: DateTime.now().toUtc()),
+        );
+        return _currentSession;
+      }
+      final snapshot = result.snapshot;
+      if (snapshot == null) {
+        await _clearCloudSession();
+        return null;
+      }
+      return await _applyCloudSnapshot(
+        snapshot,
+        _configForSnapshot(config, snapshot),
+      );
+    } on CloudSyncException catch (error) {
+      if (throwOnError) rethrow;
+      if (error.isAuthOrNotFound && _currentSession?.isExpired == true) {
+        return null;
+      }
+      return _currentSession;
+    } catch (_) {
+      if (throwOnError) rethrow;
+      return _currentSession;
+    }
+  }
+
+  Future<UserSession?> _refreshCloudSessionIfNeeded() async {
+    final synced = await _syncCloudSession();
+    final config = cloudSyncConfig;
+    if (synced == null || !synced.shouldRefresh || config == null) {
+      return synced;
+    }
+
+    try {
+      final result = await _cloudSyncClient.refreshSession(
+        workerUrl: config.workerUrl,
+        secret: config.secret,
+      );
+      return await _applyCloudSnapshot(
+        result.session,
+        _configForSnapshot(config, result.session),
+      );
+    } catch (error) {
+      await _storage.saveCloudSyncConfig(
+        config.copyWith(
+          lastRefreshStatus: CloudRefreshStatus.failed,
+          lastRefreshErrorCode: error is CloudSyncException ? error.code : null,
+        ),
+      );
+      return synced.isExpired ? null : _currentSession;
+    }
+  }
+
+  CloudSyncConfig _validatedConfig(String workerUrl, String secret) {
+    final error =
+        CloudSyncConfig.validateWorkerUrl(workerUrl) ??
+        CloudSyncConfig.validateSecret(secret);
+    if (error != null) throw CloudSyncException(code: 400, message: error);
+    return CloudSyncConfig(workerUrl: workerUrl, secret: secret);
+  }
+
+  CloudSyncConfig _configForSnapshot(
+    CloudSyncConfig config,
+    CloudSessionSnapshot snapshot,
+  ) => config.copyWith(
+    syncedVersion: snapshot.version,
+    lastSyncedAt: DateTime.now().toUtc(),
+    lastRefreshedAt: DateTime.fromMillisecondsSinceEpoch(
+      snapshot.lastRefreshedAt * 1000,
+      isUtc: true,
+    ),
+    lastRefreshStatus: snapshot.lastRefreshStatus,
+    lastRefreshErrorCode: snapshot.lastRefreshErrorCode,
+  );
+
+  Future<UserSession> _applyCloudSnapshot(
+    CloudSessionSnapshot snapshot,
+    CloudSyncConfig config, {
+    String? previousUserId,
+  }) async {
+    await _storage.applyCloudSession(
+      snapshot,
+      config,
+      previousUserId: previousUserId,
+    );
+    _apiClient.reloadCookiesFromStorage();
+    return _currentSession = snapshot.token.toDomain(
+      v1AccessToken: snapshot.v1Token?.accessToken,
+      mobile: snapshot.mobile,
+      nickname: snapshot.nickname,
+    );
+  }
+
+  Future<void> _clearCloudSession() async {
+    await _storage.clearCloudSyncState();
+    _apiClient.reloadCookiesFromStorage();
+    _currentSession = null;
   }
 
   /// §2.6 Logout and clear persisted session.
-  Future<void> logout() async {
-    await _apiClient.logout();
-    await _storage.clearSession();
-    _currentSession = null;
-  }
+  Future<void> logout({CloudLogoutScope scope = CloudLogoutScope.localOnly}) =>
+      _runSessionOperation(() async {
+        final config = cloudSyncConfig;
+        if (config == null) {
+          await _apiClient.logout();
+          await _storage.clearSession();
+          _apiClient.reloadCookiesFromStorage();
+          _currentSession = null;
+          return;
+        }
+        if (scope == CloudLogoutScope.clearCloudAndLogout) {
+          try {
+            await _apiClient.logout();
+          } catch (_) {
+            // The Worker session can still be deleted if Zhuzher is offline.
+          }
+          await _cloudSyncClient.deleteSession(
+            workerUrl: config.workerUrl,
+            secret: config.secret,
+          );
+        }
+        await _clearCloudSession();
+      });
 }
