@@ -28,10 +28,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git fetch --no-tags --depth=1 https://github.com/realtvop/OpenZher.git refs/heads/main
+          git fetch --no-tags --depth=1 https://github.com/realtvop/OpenZher.git refs/heads/worker
           # Keep the Worker name and bindings owned by this deployment.
           git restore --source=FETCH_HEAD --staged --worktree -- \
-            package.json package-lock.json worker/src worker/test worker/tsconfig.json worker/README.md
+            .gitignore LICENSE README.md package.json package-lock.json src test tsconfig.json
 
       - name: Test updated Worker
         run: |

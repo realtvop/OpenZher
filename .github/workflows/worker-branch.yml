@@ -1,0 +1,60 @@
+name: Sync Worker branch
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'worker/**'
+      - '.github/workflows/worker-branch.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-worker-branch
+
+jobs:
+  sync:
+    if: github.repository == 'realtvop/OpenZher' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Test Worker
+        working-directory: worker
+        run: |
+          npm ci
+          npm test
+          npm run typecheck
+
+      - name: Sync Worker branch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tree=$(git rev-parse HEAD:worker)
+          message="Sync Worker from $(git rev-parse --short HEAD)"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if git show-ref --verify --quiet refs/remotes/origin/worker; then
+            if [[ "$tree" == "$(git rev-parse 'origin/worker^{tree}')" ]]; then
+              echo 'The Worker branch is already up to date.'
+              exit 0
+            fi
+            commit=$(git commit-tree "$tree" -p refs/remotes/origin/worker -m "$message")
+          else
+            commit=$(git commit-tree "$tree" -m "$message")
+          fi
+
+          gh auth setup-git
+          git push origin "$commit:refs/heads/worker"

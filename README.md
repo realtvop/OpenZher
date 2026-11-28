@@ -11,7 +11,7 @@
 
 ## 云同步 Worker
 
-[![部署到 Cloudflare](https://img.shields.io/badge/Deploy%20to%20Cloudflare-2B2B2B?logo=cloudflare&logoColor=F38020)](https://deploy.workers.cloudflare.com/?url=https://github.com/realtvop/OpenZher)
+[![部署到 Cloudflare](https://img.shields.io/badge/Deploy%20to%20Cloudflare-2B2B2B?logo=cloudflare&logoColor=F38020)](https://deploy.workers.cloudflare.com/?url=https://github.com/realtvop/OpenZher/tree/worker)
 
 [部署、配对与更新说明](worker/README.md)
 
