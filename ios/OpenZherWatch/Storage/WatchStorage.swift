@@ -11,6 +11,7 @@ final class WatchStorage {
     private static let projectCodeKey = "openzher_watch_project_code"
     private static let cookiesKey = "openzher_watch_cookies"
     private static let favoriteKeyPrefix = "openzher_watch_favorites_"
+    private static let lastHandledPushTimestampKey = "openzher_watch_last_handled_push_ts"
 
     private let defaults: UserDefaults
     private let encoder: JSONEncoder
@@ -113,6 +114,19 @@ final class WatchStorage {
         defaults.set(data, forKey: Self.cookiesKey)
     }
 
+    func loadLastHandledPushTimestamp() -> Int64 {
+        guard let number = defaults.object(forKey: Self.lastHandledPushTimestampKey) as? NSNumber else {
+            return 0
+        }
+        return number.int64Value
+    }
+
+    func saveLastHandledPushTimestamp(_ timestamp: Int64) {
+        let existing = loadLastHandledPushTimestamp()
+        let next = max(existing, timestamp)
+        defaults.set(NSNumber(value: next), forKey: Self.lastHandledPushTimestampKey)
+    }
+
     // MARK: - Session Apply & Local Unpair
 
     func applyCloudSession(_ snapshot: CloudSessionSnapshot, config: CloudSyncConfig) {
@@ -128,6 +142,7 @@ final class WatchStorage {
     }
 
     /// 仅清除手表本地配对与缓存数据，绝对不请求 Worker 删除云端会话。
+    /// 注意：不清除 lastHandledPushTimestamp，而是推进到当前时间戳，防止下次启动被旧的 applicationContext 自动重连。
     func clearLocalPairing() {
         deleteKeychainData(account: Self.configAccount)
         deleteKeychainData(account: Self.sessionAccount)
@@ -138,6 +153,8 @@ final class WatchStorage {
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(Self.favoriteKeyPrefix) {
             defaults.removeObject(forKey: key)
         }
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        saveLastHandledPushTimestamp(nowMs)
     }
 
     // MARK: - Private Helpers

@@ -4,6 +4,8 @@ import UIKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private let watchSyncBridge = WatchSyncBridge()
+
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -13,6 +15,10 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    if let watchRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "WatchSync") {
+      watchSyncBridge.register(with: watchRegistrar)
+    }
+    watchSyncBridge.activate()
     if let deviceRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "DeviceInfo") {
       let deviceChannel = FlutterMethodChannel(
         name: "github.realtvop.openzher/device_info",

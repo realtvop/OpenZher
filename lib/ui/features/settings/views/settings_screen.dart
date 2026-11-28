@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:material_ui/material_ui.dart';
@@ -29,6 +30,7 @@ class SettingsScreen extends StatefulWidget {
   final CloudSyncConfig? cloudSyncConfig;
   final CloudSyncConfig? Function()? readCloudSyncConfig;
   final Future<CloudManualSyncResult> Function()? onSyncCloudNow;
+  final Future<String> Function()? onSyncToWatch;
   final Future<void> Function(CloudLogoutScope scope)? onCloudLogout;
 
   const SettingsScreen({
@@ -48,6 +50,7 @@ class SettingsScreen extends StatefulWidget {
     this.cloudSyncConfig,
     this.readCloudSyncConfig,
     this.onSyncCloudNow,
+    this.onSyncToWatch,
     this.onCloudLogout,
   });
 
@@ -61,6 +64,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _isOpeningExternalUrl = false;
   bool _isCheckingUpdate = false;
   bool _isSyncingCloud = false;
+  bool _isSyncingToWatch = false;
   AppReleaseInfo? _availableUpdate;
   CloudSyncConfig? _cloudSyncConfig;
   late AutoUnlockSettings _autoUnlockSettings;
@@ -305,6 +309,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  Future<void> _syncToWatch() async {
+    if (_isSyncingToWatch) return;
+    final syncAction = widget.onSyncToWatch;
+    if (syncAction == null) return;
+
+    setState(() => _isSyncingToWatch = true);
+    String? message;
+    try {
+      message = await syncAction();
+    } catch (error) {
+      message = '同步到 Apple Watch 失败：$error';
+    } finally {
+      if (mounted) {
+        setState(() => _isSyncingToWatch = false);
+      }
+    }
+    if (!mounted || message == null || message.isEmpty) return;
+    M3ESnackbar.show(
+      context,
+      message: message,
+      duration: const Duration(seconds: 3),
+    );
+  }
+
   Future<void> _confirmCopyPairingJson(CloudSyncConfig config) async {
     final confirmed = await M3EDialog.show<bool>(
       context,
@@ -509,7 +537,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 outerRadius: 20,
                 innerRadius: 4,
                 gap: 2,
-                itemCount: 4,
+                itemCount: !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS
+                    ? 5
+                    : 4,
                 onTap: (index) {
                   final config = _cloudSyncConfig;
                   if (config == null) return;
@@ -522,6 +552,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       break;
                     case 3:
                       _confirmCopyPairingJson(config);
+                      break;
+                    case 4:
+                      if (!_isSyncingToWatch) _syncToWatch();
                       break;
                   }
                 },
@@ -582,7 +615,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               color: scheme.onSurfaceVariant,
                             ),
                     ),
-                    _ => M3EListItem(
+                    3 => M3EListItem(
                       headline: '复制配对配置',
                       supportingText: '用于在其他设备导入此云同步配置',
                       leading: _SettingsItemIcon(
@@ -595,6 +628,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         size: 20,
                         color: scheme.onSurfaceVariant,
                       ),
+                    ),
+                    _ => M3EListItem(
+                      headline: '同步到 Apple Watch',
+                      supportingText: '将云同步配置推送到已配对的手表',
+                      leading: _SettingsItemIcon(
+                        icon: Icons.watch_rounded,
+                        color: scheme.primaryContainer,
+                        foregroundColor: scheme.onPrimaryContainer,
+                      ),
+                      trailing: _isSyncingToWatch
+                          ? const SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: Center(
+                                child: M3ELoadingIndicator(size: 20),
+                              ),
+                            )
+                          : Icon(
+                              M3EIcons.sync_rounded,
+                              size: 20,
+                              color: scheme.onSurfaceVariant,
+                            ),
                     ),
                   };
                 },

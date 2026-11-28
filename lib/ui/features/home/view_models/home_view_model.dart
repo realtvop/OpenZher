@@ -7,6 +7,7 @@ import '../../../../data/repositories/access_repository.dart';
 import '../../../../data/repositories/auth_repository.dart';
 import '../../../../data/services/app_update_service.dart';
 import '../../../../data/services/location_service.dart';
+import '../../../../data/services/watch_sync_service.dart';
 import '../../../../domain/models/access_device.dart';
 import '../../../../domain/models/app_update.dart';
 import '../../../../domain/models/auto_unlock_settings.dart';
@@ -56,6 +57,7 @@ class HomeViewModel extends ChangeNotifier {
   final AuthRepository _authRepository;
   final LocationProvider _locationProvider;
   final AppUpdateService? _updateService;
+  final WatchSyncService _watchSyncService;
   final String? _sessionUserId;
   AccessDashboardSnapshot? _cachedLaunchDashboard;
 
@@ -97,10 +99,12 @@ class HomeViewModel extends ChangeNotifier {
     required AuthRepository authRepository,
     required LocationProvider locationProvider,
     AppUpdateService? updateService,
+    WatchSyncService? watchSyncService,
   }) : _accessRepository = accessRepository,
        _authRepository = authRepository,
        _locationProvider = locationProvider,
        _updateService = updateService,
+       _watchSyncService = watchSyncService ?? WatchSyncService(),
        _sessionUserId = authRepository.currentSession?.userId {
     _autoUnlockSettings = _accessRepository.getAutoUnlockSettings();
     final cached = _accessRepository.getCachedDashboard();
@@ -234,6 +238,9 @@ class HomeViewModel extends ChangeNotifier {
     final cachedSnapshot = _cachedLaunchDashboard;
     _cachedLaunchDashboard = null;
 
+    if (isCloudSyncMode) {
+      unawaited(_watchSyncService.syncIfAvailable(cloudSyncConfig));
+    }
     unawaited(triggerBleScan(clearPrevious: true));
     final launchLocationFuture = _autoUnlockSettings.enabled
         ? _readLaunchLocation()
@@ -729,6 +736,7 @@ class HomeViewModel extends ChangeNotifier {
         );
       }
       final current = cloudSyncConfig;
+      unawaited(_watchSyncService.syncIfAvailable(current));
       final unchanged = current?.syncedVersion == previous.syncedVersion &&
           current?.lastRefreshStatus == previous.lastRefreshStatus &&
           current?.lastRefreshErrorCode == previous.lastRefreshErrorCode;
@@ -753,6 +761,15 @@ class HomeViewModel extends ChangeNotifier {
       _isSyncingCloud = false;
       notifyListeners();
     }
+  }
+
+  Future<String> pushCloudConfigToWatch() async {
+    final config = cloudSyncConfig;
+    if (!isCloudSyncMode || config == null) {
+      return '尚未启用云同步';
+    }
+    final result = await _watchSyncService.pushPairingConfig(config);
+    return result.message;
   }
 
   Future<void> logout({CloudLogoutScope scope = CloudLogoutScope.localOnly}) async {

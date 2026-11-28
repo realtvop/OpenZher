@@ -12,6 +12,7 @@ import 'data/services/ble_door_service.dart';
 import 'data/services/cloud_sync_client.dart';
 import 'data/services/local_storage_service.dart';
 import 'data/services/location_service.dart';
+import 'data/services/watch_sync_service.dart';
 import 'domain/models/user_session.dart';
 import 'ui/core/theme/expressive_theme.dart';
 import 'ui/core/theme/ios_keyboard_appearance.dart';
@@ -35,6 +36,7 @@ Future<void> main() async {
     bleService: BleDoorService(),
   );
   final updateService = AppUpdateService(storage: storage);
+  final watchSyncService = WatchSyncService();
 
   runApp(
     ZhuzherApp(
@@ -42,6 +44,7 @@ Future<void> main() async {
       authRepository: authRepository,
       accessRepository: accessRepository,
       updateService: updateService,
+      watchSyncService: watchSyncService,
       initialSession: authRepository.restoreCachedSession(),
     ),
   );
@@ -52,6 +55,7 @@ class ZhuzherApp extends StatefulWidget {
   final AuthRepository authRepository;
   final AccessRepository accessRepository;
   final AppUpdateService? updateService;
+  final WatchSyncService? watchSyncService;
   final UserSession? initialSession;
 
   const ZhuzherApp({
@@ -60,6 +64,7 @@ class ZhuzherApp extends StatefulWidget {
     required this.authRepository,
     required this.accessRepository,
     this.updateService,
+    this.watchSyncService,
     this.initialSession,
   });
 
@@ -126,6 +131,7 @@ class _ZhuzherAppState extends State<ZhuzherApp> {
         authRepository: widget.authRepository,
         locationProvider: GeolocatorLocationService(),
         updateService: widget.updateService,
+        watchSyncService: widget.watchSyncService,
       );
     }
   }

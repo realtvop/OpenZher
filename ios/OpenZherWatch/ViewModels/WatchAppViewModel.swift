@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import WatchKit
 
@@ -26,6 +27,8 @@ final class WatchAppViewModel: ObservableObject {
     @Published var userDisplayName: String = ""
 
     @Published var isPairing: Bool = false
+    @Published var isRequestingFromPhone: Bool = false
+    @Published var isPhoneReachable: Bool = false
     @Published var pairingError: String?
     @Published var isSyncing: Bool = false
     @Published var openingDeviceKey: String?
@@ -34,18 +37,23 @@ final class WatchAppViewModel: ObservableObject {
     private let storage: WatchStorage
     private let cloudSyncClient: CloudSyncClient
     private let apiClient: ZhuzherApiClient
+    private let watchConnectivityReceiver: WatchConnectivityReceiver
+    private var cancellables: Set<AnyCancellable> = []
     private var bannerDismissTask: Task<Void, Never>?
     private var dashboardRequestId: Int = 0
 
     init(
         storage: WatchStorage = WatchStorage(),
-        cloudSyncClient: CloudSyncClient = CloudSyncClient()
+        cloudSyncClient: CloudSyncClient = CloudSyncClient(),
+        watchConnectivityReceiver: WatchConnectivityReceiver = WatchConnectivityReceiver()
     ) {
         self.storage = storage
         self.cloudSyncClient = cloudSyncClient
         self.apiClient = ZhuzherApiClient(storage: storage)
+        self.watchConnectivityReceiver = watchConnectivityReceiver
 
         restoreLocalStateImmediately()
+        setupWatchConnectivity()
         if isPaired {
             Task { [weak self] in
                 await self?.backgroundSyncOnLaunch()
@@ -105,6 +113,75 @@ final class WatchAppViewModel: ObservableObject {
         await syncCloudSessionAndRefreshIfNeeded(force: false, silent: true)
         guard isPaired else { return }
         await refreshDashboard(selectedHouse: currentHouse, silent: true)
+    }
+
+    // MARK: - WatchConnectivity
+
+    private func setupWatchConnectivity() {
+        watchConnectivityReceiver.$isPhoneReachable
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] reachable in
+                self?.isPhoneReachable = reachable
+            }
+            .store(in: &cancellables)
+
+        watchConnectivityReceiver.onReceivePairingPayload = { [weak self] workerUrl, secret, pushedAt in
+            Task { @MainActor [weak self] in
+                await self?.handleIncomingPairingPayload(
+                    workerUrl: workerUrl,
+                    secret: secret,
+                    pushedAt: pushedAt
+                )
+            }
+        }
+
+        watchConnectivityReceiver.activate()
+    }
+
+    private func handleIncomingPairingPayload(
+        workerUrl: String,
+        secret: String,
+        pushedAt: Int64
+    ) async {
+        let lastHandled = storage.loadLastHandledPushTimestamp()
+        if pushedAt > 0 && pushedAt <= lastHandled {
+            return
+        }
+
+        let effectiveTimestamp = pushedAt > 0
+            ? pushedAt
+            : Int64(Date().timeIntervalSince1970 * 1000)
+        storage.saveLastHandledPushTimestamp(effectiveTimestamp)
+
+        let normalizedUrl = CloudSyncConfig.normalizeWorkerUrl(workerUrl)
+        let trimmedSecret = secret.trimmingCharacters(in: .whitespacesAndNewlines)
+        let shouldPair = !isPaired
+            || config?.workerUrl != normalizedUrl
+            || config?.secret != trimmedSecret
+        guard shouldPair, !isPairing else { return }
+
+        await pairManually(workerUrl: normalizedUrl, secret: trimmedSecret)
+    }
+
+    func requestPairingFromPhone() async {
+        guard !isPairing, !isRequestingFromPhone else { return }
+        isRequestingFromPhone = true
+        pairingError = nil
+
+        let result = await watchConnectivityReceiver.requestPairingFromPhone()
+        isRequestingFromPhone = false
+
+        switch result {
+        case .success(let payload):
+            let effectiveTimestamp = payload.pushedAt > 0
+                ? payload.pushedAt
+                : Int64(Date().timeIntervalSince1970 * 1000)
+            storage.saveLastHandledPushTimestamp(effectiveTimestamp)
+            await pairManually(workerUrl: payload.workerUrl, secret: payload.secret)
+        case .failure(let error):
+            pairingError = error.localizedDescription
+            WKInterfaceDevice.current().play(.failure)
+        }
     }
 
     // MARK: - Pairing
