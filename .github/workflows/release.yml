@@ -85,6 +85,8 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          # Flutter 3.50 requires AGP 9.1.1; the v0.2.0 source uses 9.1.0.
+          flutter-version: '3.47.7'
           cache: true
 
       - name: Decode Android release keystore
