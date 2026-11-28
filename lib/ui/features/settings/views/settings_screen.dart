@@ -1,10 +1,16 @@
+import 'package:flutter/services.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../domain/models/user_session.dart';
 import '../../../../domain/models/auto_unlock_settings.dart';
 
 class SettingsScreen extends StatefulWidget {
+  static final Uri githubRepoUri = Uri.parse(
+    'https://github.com/realtvop/OpenZher',
+  );
+
   final UserSession session;
   final Future<void> Function() onLogout;
   final VoidCallback onLoggedOut;
@@ -13,6 +19,7 @@ class SettingsScreen extends StatefulWidget {
   final Future<void> Function(double radiusMeters)? onAutoUnlockRadiusChanged;
   final Future<void> Function(AutoUnlockPriority priority)?
   onAutoUnlockPriorityChanged;
+  final Future<bool> Function(Uri uri)? onOpenUrl;
 
   const SettingsScreen({
     super.key,
@@ -23,6 +30,7 @@ class SettingsScreen extends StatefulWidget {
     this.onAutoUnlockEnabledChanged,
     this.onAutoUnlockRadiusChanged,
     this.onAutoUnlockPriorityChanged,
+    this.onOpenUrl,
   });
 
   @override
@@ -32,12 +40,45 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _isLoggingOut = false;
   bool _isSavingAutoUnlock = false;
+  bool _isOpeningGithub = false;
   late AutoUnlockSettings _autoUnlockSettings;
 
   @override
   void initState() {
     super.initState();
     _autoUnlockSettings = widget.autoUnlockSettings;
+  }
+
+  Future<void> _openGithubRepo() async {
+    if (_isOpeningGithub) return;
+    setState(() => _isOpeningGithub = true);
+    var launched = false;
+    try {
+      final opener = widget.onOpenUrl;
+      launched = opener != null
+          ? await opener(SettingsScreen.githubRepoUri)
+          : await launchUrl(
+              SettingsScreen.githubRepoUri,
+              mode: LaunchMode.externalApplication,
+            );
+    } catch (_) {
+      launched = false;
+    } finally {
+      if (mounted) {
+        setState(() => _isOpeningGithub = false);
+      }
+    }
+    if (!mounted || launched) return;
+
+    await Clipboard.setData(
+      ClipboardData(text: SettingsScreen.githubRepoUri.toString()),
+    );
+    if (!mounted) return;
+    M3ESnackbar.show(
+      context,
+      message: '无法打开浏览器，已复制 GitHub 链接',
+      duration: const Duration(seconds: 3),
+    );
   }
 
   Future<void> _setAutoUnlockEnabled(bool enabled) async {
@@ -170,7 +211,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   0 => M3EListItem(
                     headline: '昵称',
                     supportingText: _nickname,
-                    leading: _AccountIcon(
+                    leading: _SettingsItemIcon(
                       icon: M3EIcons.person_rounded,
                       color: scheme.primaryContainer,
                       foregroundColor: scheme.onPrimaryContainer,
@@ -179,7 +220,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   1 => M3EListItem(
                     headline: '手机号',
                     supportingText: _mobile,
-                    leading: _AccountIcon(
+                    leading: _SettingsItemIcon(
                       icon: M3EIcons.phone_iphone_rounded,
                       color: scheme.secondaryContainer,
                       foregroundColor: scheme.onSecondaryContainer,
@@ -188,7 +229,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   _ => M3EListItem(
                     headline: '用户 ID',
                     supportingText: widget.session.userId,
-                    leading: _AccountIcon(
+                    leading: _SettingsItemIcon(
                       icon: M3EIcons.badge_rounded,
                       color: scheme.tertiaryContainer,
                       foregroundColor: scheme.onTertiaryContainer,
@@ -216,7 +257,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ? '首次手动开门成功后记录该门位置'
                           : '已记录 ${_autoUnlockSettings.doorLocations.length} 个门禁位置'
                     : '仅在手动开启后定位并尝试开门',
-                leading: _AccountIcon(
+                leading: _SettingsItemIcon(
                   icon: M3EIcons.location_on_rounded,
                   color: scheme.primaryContainer,
                   foregroundColor: scheme.onPrimaryContainer,
@@ -246,6 +287,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onPriorityChanged: _setPriority,
               ),
             ],
+            const SizedBox(height: 24),
+            Text(
+              '关于',
+              style: emphasized.titleMedium.copyWith(color: scheme.onSurface),
+            ),
+            const SizedBox(height: 12),
+            M3EList(
+              color: scheme.surfaceContainerLow,
+              outerRadius: 20,
+              innerRadius: 4,
+              gap: 2,
+              itemCount: 1,
+              onTap: _isOpeningGithub ? null : (_) => _openGithubRepo(),
+              itemBuilder: (context, _) => M3EListItem(
+                headline: '在 GitHub 上点个 Star',
+                supportingText: '觉得开这儿好用？欢迎前往 realtvop/OpenZher 点颗 Star 支持一下',
+                leading: _SettingsItemIcon(
+                  icon: M3EIcons.star_rounded,
+                  color: scheme.tertiaryContainer,
+                  foregroundColor: scheme.onTertiaryContainer,
+                ),
+                trailing: Icon(
+                  M3EIcons.open_in_new_rounded,
+                  size: 20,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
             const SizedBox(height: 24),
             M3EButton.tonal(
               size: M3EButtonSize.md,
@@ -366,12 +435,12 @@ class _AutoUnlockControls extends StatelessWidget {
   }
 }
 
-class _AccountIcon extends StatelessWidget {
+class _SettingsItemIcon extends StatelessWidget {
   final IconData icon;
   final Color color;
   final Color foregroundColor;
 
-  const _AccountIcon({
+  const _SettingsItemIcon({
     required this.icon,
     required this.color,
     required this.foregroundColor,

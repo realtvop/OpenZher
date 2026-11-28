@@ -44,6 +44,7 @@ dependencies:
   material_3_expressive: ^1.1.6
   material_ui: ^1.6.0
   flutter_slidable: ^4.0.3
+  url_launcher: ^6.3.3
 
 dev_dependencies:
   flutter_test:

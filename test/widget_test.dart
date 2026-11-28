@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_app/data/crypto/zhuzher_crypto.dart';
 import 'package:flutter_app/data/repositories/auth_repository.dart';
 import 'package:flutter_app/data/services/api_client.dart';
@@ -230,16 +231,116 @@ void main() {
 
     expect(find.text('设置'), findsOneWidget);
     expect(find.text('账号信息'), findsOneWidget);
+    expect(find.text('测试用户'), findsOneWidget);
+    expect(find.text('13800138000'), findsOneWidget);
+    expect(find.text('user-123'), findsOneWidget);
     expect(find.text('自动解锁'), findsOneWidget);
     expect(find.text('启动时自动开门'), findsOneWidget);
     expect(find.text('10 米'), findsOneWidget);
     expect(find.text('网络优先'), findsOneWidget);
-    await tester.drag(find.byType(ListView), const Offset(0, -600));
+
+    await tester.scrollUntilVisible(
+      find.text('退出登录'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
-    expect(find.text('测试用户'), findsOneWidget);
-    expect(find.text('13800138000'), findsOneWidget);
-    expect(find.text('user-123'), findsOneWidget);
+    expect(find.text('关于'), findsOneWidget);
+    expect(find.text('在 GitHub 上点个 Star'), findsOneWidget);
     expect(find.text('退出登录'), findsOneWidget);
+  });
+
+  testWidgets('SettingsScreen opens GitHub repo link on tap', (tester) async {
+    const session = UserSession(
+      accessToken: 'access-token',
+      refreshToken: 'refresh-token',
+      expires: 2000000000,
+      expiresIn: 3600,
+      userId: 'user-123',
+    );
+    final openedUris = <Uri>[];
+
+    await tester.pumpWidget(
+      M3EMaterialApp(
+        data: ExpressiveTheme.lightData(),
+        autoTheming: false,
+        dynamicColoring: false,
+        home: SettingsScreen(
+          session: session,
+          onLogout: () async {},
+          onLoggedOut: () {},
+          onOpenUrl: (uri) async {
+            openedUris.add(uri);
+            return true;
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final starTile = find.text('在 GitHub 上点个 Star');
+    await tester.scrollUntilVisible(
+      starTile,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(starTile);
+    await tester.pumpAndSettle();
+
+    expect(openedUris, [SettingsScreen.githubRepoUri]);
+    expect(find.text('无法打开浏览器，已复制 GitHub 链接'), findsNothing);
+  });
+
+  testWidgets('SettingsScreen copies GitHub link when browser cannot open', (
+    tester,
+  ) async {
+    const session = UserSession(
+      accessToken: 'access-token',
+      refreshToken: 'refresh-token',
+      expires: 2000000000,
+      expiresIn: 3600,
+      userId: 'user-123',
+    );
+    String? copiedText;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        final args = call.arguments as Map<dynamic, dynamic>?;
+        copiedText = args?['text'] as String?;
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    await tester.pumpWidget(
+      M3EMaterialApp(
+        data: ExpressiveTheme.lightData(),
+        autoTheming: false,
+        dynamicColoring: false,
+        home: SettingsScreen(
+          session: session,
+          onLogout: () async {},
+          onLoggedOut: () {},
+          onOpenUrl: (_) async => false,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final starTile = find.text('在 GitHub 上点个 Star');
+    await tester.scrollUntilVisible(
+      starTile,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(starTile);
+    await tester.pumpAndSettle();
+
+    expect(copiedText, SettingsScreen.githubRepoUri.toString());
+    expect(find.text('无法打开浏览器，已复制 GitHub 链接'), findsOneWidget);
   });
 
   testWidgets('quick doors reorder by long-pressing the whole card', (
