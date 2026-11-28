@@ -1,6 +1,10 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../domain/models/access_device.dart';
 import '../../settings/views/settings_screen.dart';
@@ -9,15 +13,18 @@ import 'widgets/ble_scan_banner.dart';
 import 'widgets/device_tile.dart';
 import 'widgets/quick_device_list.dart';
 import 'widgets/qr_pass_card.dart';
+import 'widgets/update_banner.dart';
 
 class HomeScreen extends StatefulWidget {
   final HomeViewModel viewModel;
   final VoidCallback onLoggedOut;
+  final Future<bool> Function(Uri uri)? onOpenUrl;
 
   const HomeScreen({
     super.key,
     required this.viewModel,
     required this.onLoggedOut,
+    this.onOpenUrl,
   });
 
   @override
@@ -39,15 +46,39 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _initialize() async {
     final autoUnlockResult = await widget.viewModel.initialize();
-    if (!mounted || autoUnlockResult == null) return;
-    M3EHaptics.trigger(
-      autoUnlockResult.isSuccess
-          ? M3EHapticFeedback.heavy
-          : M3EHapticFeedback.medium,
-    );
+    if (!mounted) return;
+    if (autoUnlockResult != null) {
+      M3EHaptics.trigger(
+        autoUnlockResult.isSuccess
+            ? M3EHapticFeedback.heavy
+            : M3EHapticFeedback.medium,
+      );
+      M3ESnackbar.show(
+        context,
+        message: autoUnlockResult.message,
+        duration: const Duration(seconds: 3),
+      );
+    }
+    unawaited(widget.viewModel.checkForUpdateSilently());
+  }
+
+  Future<void> _openReleaseUrl(Uri uri) async {
+    var launched = false;
+    try {
+      final opener = widget.onOpenUrl;
+      launched = opener != null
+          ? await opener(uri)
+          : await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      launched = false;
+    }
+    if (!mounted || launched) return;
+
+    await Clipboard.setData(ClipboardData(text: uri.toString()));
+    if (!mounted) return;
     M3ESnackbar.show(
       context,
-      message: autoUnlockResult.message,
+      message: '无法打开浏览器，已复制发布页链接',
       duration: const Duration(seconds: 3),
     );
   }
@@ -215,9 +246,13 @@ class _HomeScreenState extends State<HomeScreen> {
         builder: (context) => SettingsScreen(
           session: session,
           autoUnlockSettings: widget.viewModel.autoUnlockSettings,
+          currentAppVersion: widget.viewModel.currentAppVersion,
+          availableUpdate: widget.viewModel.availableUpdate,
+          onCheckForUpdate: widget.viewModel.checkForUpdateManually,
           onAutoUnlockEnabledChanged: widget.viewModel.setAutoUnlockEnabled,
           onAutoUnlockRadiusChanged: widget.viewModel.setAutoUnlockRadius,
           onAutoUnlockPriorityChanged: widget.viewModel.setAutoUnlockPriority,
+          onOpenUrl: widget.onOpenUrl,
           onLogout: widget.viewModel.logout,
           onLoggedOut: widget.onLoggedOut,
         ),
@@ -284,6 +319,14 @@ class _HomeScreenState extends State<HomeScreen> {
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
                   sliver: SliverList(
                     delegate: SliverChildListDelegate([
+                      if (vm.availableUpdate case final update?) ...[
+                        UpdateBanner(
+                          release: update,
+                          onUpdate: () => _openReleaseUrl(update.releaseUri),
+                          onIgnore: vm.ignoreAvailableUpdate,
+                        ),
+                        const SizedBox(height: 12),
+                      ],
                       if (vm.showQrSection) ...[
                         QrPassCard(
                           qrPass: vm.qrPass,

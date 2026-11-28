@@ -3,6 +3,7 @@ import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../../domain/models/app_update.dart';
 import '../../../../domain/models/user_session.dart';
 import '../../../../domain/models/auto_unlock_settings.dart';
 
@@ -15,6 +16,9 @@ class SettingsScreen extends StatefulWidget {
   final Future<void> Function() onLogout;
   final VoidCallback onLoggedOut;
   final AutoUnlockSettings autoUnlockSettings;
+  final AppVersion currentAppVersion;
+  final AppReleaseInfo? availableUpdate;
+  final Future<UpdateCheckResult> Function()? onCheckForUpdate;
   final Future<String?> Function(bool enabled)? onAutoUnlockEnabledChanged;
   final Future<void> Function(double radiusMeters)? onAutoUnlockRadiusChanged;
   final Future<void> Function(AutoUnlockPriority priority)?
@@ -27,6 +31,9 @@ class SettingsScreen extends StatefulWidget {
     required this.onLogout,
     required this.onLoggedOut,
     this.autoUnlockSettings = const AutoUnlockSettings(),
+    this.currentAppVersion = AppVersion.unknown,
+    this.availableUpdate,
+    this.onCheckForUpdate,
     this.onAutoUnlockEnabledChanged,
     this.onAutoUnlockRadiusChanged,
     this.onAutoUnlockPriorityChanged,
@@ -40,45 +47,125 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _isLoggingOut = false;
   bool _isSavingAutoUnlock = false;
-  bool _isOpeningGithub = false;
+  bool _isOpeningExternalUrl = false;
+  bool _isCheckingUpdate = false;
+  AppReleaseInfo? _availableUpdate;
   late AutoUnlockSettings _autoUnlockSettings;
 
   @override
   void initState() {
     super.initState();
     _autoUnlockSettings = widget.autoUnlockSettings;
+    _availableUpdate = widget.availableUpdate;
   }
 
-  Future<void> _openGithubRepo() async {
-    if (_isOpeningGithub) return;
-    setState(() => _isOpeningGithub = true);
+  Future<void> _openExternalUri(
+    Uri uri, {
+    required String failureMessage,
+  }) async {
+    if (_isOpeningExternalUrl) return;
+    setState(() => _isOpeningExternalUrl = true);
     var launched = false;
     try {
       final opener = widget.onOpenUrl;
       launched = opener != null
-          ? await opener(SettingsScreen.githubRepoUri)
-          : await launchUrl(
-              SettingsScreen.githubRepoUri,
-              mode: LaunchMode.externalApplication,
-            );
+          ? await opener(uri)
+          : await launchUrl(uri, mode: LaunchMode.externalApplication);
     } catch (_) {
       launched = false;
     } finally {
       if (mounted) {
-        setState(() => _isOpeningGithub = false);
+        setState(() => _isOpeningExternalUrl = false);
       }
     }
     if (!mounted || launched) return;
 
-    await Clipboard.setData(
-      ClipboardData(text: SettingsScreen.githubRepoUri.toString()),
-    );
+    await Clipboard.setData(ClipboardData(text: uri.toString()));
     if (!mounted) return;
     M3ESnackbar.show(
       context,
-      message: '无法打开浏览器，已复制 GitHub 链接',
+      message: failureMessage,
       duration: const Duration(seconds: 3),
     );
+  }
+
+  Future<void> _openGithubRepo() {
+    return _openExternalUri(
+      SettingsScreen.githubRepoUri,
+      failureMessage: '无法打开浏览器，已复制 GitHub 链接',
+    );
+  }
+
+  Future<void> _checkForUpdate() async {
+    if (_isCheckingUpdate) return;
+    final checker = widget.onCheckForUpdate;
+    if (checker == null) {
+      M3ESnackbar.show(
+        context,
+        message: '当前环境不支持检查更新',
+        duration: const Duration(seconds: 2),
+      );
+      return;
+    }
+
+    setState(() => _isCheckingUpdate = true);
+    late final UpdateCheckResult result;
+    try {
+      result = await checker();
+    } finally {
+      if (mounted) {
+        setState(() => _isCheckingUpdate = false);
+      }
+    }
+    if (!mounted) return;
+
+    switch (result.status) {
+      case UpdateCheckStatus.updateAvailable:
+        final release = result.release;
+        if (release == null) return;
+        setState(() => _availableUpdate = release);
+        final shouldOpen = await M3EDialog.show<bool>(
+          context,
+          dialog: M3EDialog(
+            title: '发现新版本',
+            content: Text(
+              '当前版本 ${widget.currentAppVersion.displayLabel}，最新版本 ${release.displayVersion}',
+            ),
+            actions: [
+              M3EButton.text(
+                onPressed: () => Navigator.of(context).pop(false),
+                child: const Text('取消'),
+              ),
+              M3EButton.tonal(
+                onPressed: () => Navigator.of(context).pop(true),
+                child: const Text('前往下载'),
+              ),
+            ],
+          ),
+        );
+        if (shouldOpen == true && mounted) {
+          await _openExternalUri(
+            release.releaseUri,
+            failureMessage: '无法打开浏览器，已复制发布页链接',
+          );
+        }
+        break;
+      case UpdateCheckStatus.upToDate:
+        setState(() => _availableUpdate = null);
+        M3ESnackbar.show(
+          context,
+          message: '当前已是最新版本',
+          duration: const Duration(seconds: 2),
+        );
+        break;
+      case UpdateCheckStatus.failed:
+        M3ESnackbar.show(
+          context,
+          message: result.errorMessage ?? '检查更新失败',
+          duration: const Duration(seconds: 2),
+        );
+        break;
+    }
   }
 
   Future<void> _setAutoUnlockEnabled(bool enabled) async {
@@ -298,22 +385,51 @@ class _SettingsScreenState extends State<SettingsScreen> {
               outerRadius: 20,
               innerRadius: 4,
               gap: 2,
-              itemCount: 1,
-              onTap: _isOpeningGithub ? null : (_) => _openGithubRepo(),
-              itemBuilder: (context, _) => M3EListItem(
-                headline: '在 GitHub 上点个 Star',
-                supportingText: '觉得开这儿好用？欢迎前往 realtvop/OpenZher 点颗 Star 支持一下',
-                leading: _SettingsItemIcon(
-                  icon: M3EIcons.star_rounded,
-                  color: scheme.tertiaryContainer,
-                  foregroundColor: scheme.onTertiaryContainer,
-                ),
-                trailing: Icon(
-                  M3EIcons.open_in_new_rounded,
-                  size: 20,
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
+              itemCount: 2,
+              itemBuilder: (context, index) {
+                return switch (index) {
+                  0 => M3EListItem(
+                    headline: '检查更新',
+                    supportingText: _availableUpdate != null
+                        ? '当前 ${widget.currentAppVersion.displayLabel} · 发现新版本 ${_availableUpdate!.displayVersion}'
+                        : '当前版本 ${widget.currentAppVersion.displayLabel}',
+                    leading: _SettingsItemIcon(
+                      icon: Icons.system_update_rounded,
+                      color: scheme.primaryContainer,
+                      foregroundColor: scheme.onPrimaryContainer,
+                    ),
+                    trailing: _isCheckingUpdate
+                        ? const SizedBox(
+                            width: 24,
+                            height: 24,
+                            child: Center(
+                              child: M3ELoadingIndicator(size: 20),
+                            ),
+                          )
+                        : Icon(
+                            M3EIcons.open_in_new_rounded,
+                            size: 20,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                    onTap: _isCheckingUpdate ? null : _checkForUpdate,
+                  ),
+                  _ => M3EListItem(
+                    headline: '在 GitHub 上点个 Star',
+                    supportingText: '觉得开这儿好用？欢迎前往 realtvop/OpenZher 点颗 Star 支持一下',
+                    leading: _SettingsItemIcon(
+                      icon: M3EIcons.star_rounded,
+                      color: scheme.tertiaryContainer,
+                      foregroundColor: scheme.onTertiaryContainer,
+                    ),
+                    trailing: Icon(
+                      M3EIcons.open_in_new_rounded,
+                      size: 20,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                    onTap: _isOpeningExternalUrl ? null : _openGithubRepo,
+                  ),
+                };
+              },
             ),
             const SizedBox(height: 24),
             M3EButton.tonal(

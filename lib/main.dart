@@ -7,6 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import 'data/repositories/access_repository.dart';
 import 'data/repositories/auth_repository.dart';
 import 'data/services/api_client.dart';
+import 'data/services/app_info_service.dart';
+import 'data/services/app_update_service.dart';
 import 'data/services/ble_door_service.dart';
 import 'data/services/device_info_service.dart';
 import 'data/services/local_storage_service.dart';
@@ -24,8 +26,10 @@ Future<void> main() async {
   // adding their latency serially before the first useful screen.
   final storageFuture = LocalStorageService.create();
   final deviceInfoFuture = DeviceInfoService.load();
+  final appInfoFuture = AppInfoService.load();
   final storage = await storageFuture;
   final deviceInfo = await deviceInfoFuture;
+  final appVersion = await appInfoFuture;
   final apiClient = ZhuzherApiClient(
     storage: storage,
     deviceInfo: deviceInfo,
@@ -38,6 +42,10 @@ Future<void> main() async {
     apiClient: apiClient,
     storage: storage,
     bleService: BleDoorService(),
+  );
+  final updateService = AppUpdateService(
+    storage: storage,
+    currentVersion: appVersion,
   );
 
   var initialSession = authRepository.restoreCachedSession();
@@ -52,6 +60,7 @@ Future<void> main() async {
       storage: storage,
       authRepository: authRepository,
       accessRepository: accessRepository,
+      updateService: updateService,
       initialSession: initialSession,
     ),
   );
@@ -61,6 +70,7 @@ class ZhuzherApp extends StatefulWidget {
   final LocalStorageService storage;
   final AuthRepository authRepository;
   final AccessRepository accessRepository;
+  final AppUpdateService? updateService;
   final UserSession? initialSession;
 
   const ZhuzherApp({
@@ -68,6 +78,7 @@ class ZhuzherApp extends StatefulWidget {
     required this.storage,
     required this.authRepository,
     required this.accessRepository,
+    this.updateService,
     this.initialSession,
   });
 
@@ -118,6 +129,7 @@ class _ZhuzherAppState extends State<ZhuzherApp> {
         accessRepository: widget.accessRepository,
         authRepository: widget.authRepository,
         locationProvider: GeolocatorLocationService(),
+        updateService: widget.updateService,
       );
     }
   }

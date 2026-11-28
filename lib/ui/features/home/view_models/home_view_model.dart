@@ -5,8 +5,10 @@ import 'package:flutter/foundation.dart';
 import '../../../../data/models/api_models.dart';
 import '../../../../data/repositories/access_repository.dart';
 import '../../../../data/repositories/auth_repository.dart';
+import '../../../../data/services/app_update_service.dart';
 import '../../../../data/services/location_service.dart';
 import '../../../../domain/models/access_device.dart';
+import '../../../../domain/models/app_update.dart';
 import '../../../../domain/models/auto_unlock_settings.dart';
 import '../../../../domain/models/house_info.dart';
 import '../../../../domain/models/open_result.dart';
@@ -52,6 +54,7 @@ class HomeViewModel extends ChangeNotifier {
   final AccessRepository _accessRepository;
   final AuthRepository _authRepository;
   final LocationProvider _locationProvider;
+  final AppUpdateService? _updateService;
 
   HouseInfo? _currentHouse;
   List<HouseInfo> _houses = const [];
@@ -74,6 +77,10 @@ class HomeViewModel extends ChangeNotifier {
   late AutoUnlockSettings _autoUnlockSettings;
   DeviceLocation? _currentDeviceLocation;
   bool _hasInitialized = false;
+  AppReleaseInfo? _availableUpdate;
+  bool _isCheckingUpdate = false;
+  bool _hasCheckedUpdateSilently = false;
+  bool _isDisposed = false;
 
   StreamSubscription<List<DiscoveredBlePeripheral>>? _blePeripheralsSub;
   StreamSubscription<bool>? _bleScanningSub;
@@ -82,9 +89,11 @@ class HomeViewModel extends ChangeNotifier {
     required AccessRepository accessRepository,
     required AuthRepository authRepository,
     required LocationProvider locationProvider,
+    AppUpdateService? updateService,
   })  : _accessRepository = accessRepository,
         _authRepository = authRepository,
-        _locationProvider = locationProvider {
+        _locationProvider = locationProvider,
+        _updateService = updateService {
     _autoUnlockSettings = _accessRepository.getAutoUnlockSettings();
   }
 
@@ -105,6 +114,10 @@ class HomeViewModel extends ChangeNotifier {
   String? get errorMessage => _errorMessage;
   AutoUnlockSettings get autoUnlockSettings => _autoUnlockSettings;
   DeviceLocation? get currentDeviceLocation => _currentDeviceLocation;
+  AppVersion get currentAppVersion =>
+      _updateService?.currentVersion ?? AppVersion.unknown;
+  AppReleaseInfo? get availableUpdate => _availableUpdate;
+  bool get isCheckingUpdate => _isCheckingUpdate;
 
   bool hasSavedDoorLocation(String deviceKey) =>
       _autoUnlockSettings.doorLocations.containsKey(deviceKey);
@@ -590,6 +603,56 @@ class HomeViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> checkForUpdateSilently() async {
+    final updateService = _updateService;
+    if (updateService == null || _hasCheckedUpdateSilently) return;
+    _hasCheckedUpdateSilently = true;
+
+    final release = await updateService.checkForUpdateSilently();
+    if (_isDisposed || release == null) return;
+    _availableUpdate = release;
+    notifyListeners();
+  }
+
+  Future<UpdateCheckResult> checkForUpdateManually() async {
+    final updateService = _updateService;
+    if (updateService == null) {
+      return const UpdateCheckResult.failed('当前环境不支持检查更新');
+    }
+    if (_isCheckingUpdate) {
+      return const UpdateCheckResult.failed('正在检查更新，请稍候');
+    }
+
+    _isCheckingUpdate = true;
+    notifyListeners();
+    try {
+      final result = await updateService.checkForUpdateManually();
+      if (!_isDisposed) {
+        if (result.status == UpdateCheckStatus.updateAvailable) {
+          _availableUpdate = result.release;
+        } else if (result.status == UpdateCheckStatus.upToDate) {
+          _availableUpdate = null;
+        }
+      }
+      return result;
+    } finally {
+      _isCheckingUpdate = false;
+      if (!_isDisposed) {
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> ignoreAvailableUpdate() async {
+    final release = _availableUpdate;
+    if (release == null) return;
+    _availableUpdate = null;
+    if (!_isDisposed) {
+      notifyListeners();
+    }
+    await _updateService?.ignoreRelease(release);
+  }
+
   Future<void> logout() async {
     await _accessRepository.stopBleScan();
     await _authRepository.logout();
@@ -598,6 +661,7 @@ class HomeViewModel extends ChangeNotifier {
 
   @override
   void dispose() {
+    _isDisposed = true;
     _blePeripheralsSub?.cancel();
     _bleScanningSub?.cancel();
     super.dispose();

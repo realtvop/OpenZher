@@ -1,0 +1,5 @@
+# Copy this file to android/key.properties (ignored by Git) for local release builds.
+storeFile=/absolute/path/to/openzher-release.jks
+storePassword=your-keystore-password
+keyAlias=openzher
+keyPassword=your-key-password

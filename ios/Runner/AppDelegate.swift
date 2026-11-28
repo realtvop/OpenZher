@@ -13,25 +13,41 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
-    guard let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "DeviceInfo") else {
-      return
+    if let deviceRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "DeviceInfo") {
+      let deviceChannel = FlutterMethodChannel(
+        name: "github.realtvop.openzher/device_info",
+        binaryMessenger: deviceRegistrar.messenger()
+      )
+      deviceChannel.setMethodCallHandler { call, result in
+        guard call.method == "getDeviceInfo" else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        var systemInfo = utsname()
+        uname(&systemInfo)
+        let machine = withUnsafeBytes(of: &systemInfo.machine) { bytes in
+          String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
+        }
+        let model = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? machine
+        result(["model": model, "osVersion": UIDevice.current.systemVersion])
+      }
     }
-    let channel = FlutterMethodChannel(
-      name: "github.realtvop.openzher/device_info",
-      binaryMessenger: registrar.messenger()
-    )
-    channel.setMethodCallHandler { call, result in
-      guard call.method == "getDeviceInfo" else {
-        result(FlutterMethodNotImplemented)
-        return
+
+    if let appInfoRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "AppInfo") {
+      let appInfoChannel = FlutterMethodChannel(
+        name: "github.realtvop.openzher/app_info",
+        binaryMessenger: appInfoRegistrar.messenger()
+      )
+      appInfoChannel.setMethodCallHandler { call, result in
+        guard call.method == "getAppVersion" else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        let info = Bundle.main.infoDictionary
+        let versionName = info?["CFBundleShortVersionString"] as? String ?? ""
+        let buildNumber = info?["CFBundleVersion"] as? String ?? ""
+        result(["versionName": versionName, "buildNumber": buildNumber])
       }
-      var systemInfo = utsname()
-      uname(&systemInfo)
-      let machine = withUnsafeBytes(of: &systemInfo.machine) { bytes in
-        String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
-      }
-      let model = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? machine
-      result(["model": model, "osVersion": UIDevice.current.systemVersion])
     }
   }
 }

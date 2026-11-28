@@ -20,6 +20,8 @@ class LocalStorageService {
   static const String _keyCookies = 'http_cookie_jar';
   static const String _keyAccessMetadata = 'access_metadata_cache_v1';
   static const String _keyAutoUnlockSettings = 'auto_unlock_settings_v1';
+  static const String _keyUpdateLastCheckedAt = 'app_update_last_checked_at_v1';
+  static const String _keyUpdateIgnoredTag = 'app_update_ignored_tag_v1';
   static const String _prefixQrCode = 'sp_qrcode_';
   static const String _prefixFavorites = 'favorite_devices_';
   static const String _prefixQuickDeviceOrder = 'quick_device_order_';
@@ -248,8 +250,33 @@ class LocalStorageService {
     await _prefs.setString(_keyCookies, jsonEncode(cookies));
   }
 
-  /// §2.6 Clear session data while preserving device UUID, favorites, and the
-  /// account-scoped auto-unlock configuration for a later login.
+  DateTime? getUpdateLastCheckedAt() {
+    final millis = _prefs.getInt(_keyUpdateLastCheckedAt);
+    if (millis == null || millis <= 0) return null;
+    return DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true);
+  }
+
+  Future<void> saveUpdateLastCheckedAt(DateTime checkedAt) async {
+    await _prefs.setInt(
+      _keyUpdateLastCheckedAt,
+      checkedAt.toUtc().millisecondsSinceEpoch,
+    );
+  }
+
+  String? getIgnoredUpdateTag() {
+    final tag = _prefs.getString(_keyUpdateIgnoredTag)?.trim();
+    if (tag == null || tag.isEmpty) return null;
+    return tag;
+  }
+
+  Future<void> saveIgnoredUpdateTag(String tagName) async {
+    final trimmed = tagName.trim();
+    if (trimmed.isEmpty) return;
+    await _prefs.setString(_keyUpdateIgnoredTag, trimmed);
+  }
+
+  /// §2.6 Clear session data while preserving device UUID, favorites, update
+  /// preferences, and account-scoped auto-unlock settings for a later login.
   Future<void> clearSession() async {
     final projectCode = getProjectCode();
     await _prefs.remove(_keyUserToken);
