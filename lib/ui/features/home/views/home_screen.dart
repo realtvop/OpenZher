@@ -463,6 +463,9 @@ class _HomeScreenState extends State<HomeScreen> {
                                     children: [
                                       M3ESearchBar(
                                         controller: _searchController,
+                                        constraints: theme.searchBarTheme
+                                            .constraints()
+                                            .copyWith(maxWidth: double.infinity),
                                         hintText: '搜索门禁',
                                         leading: const Icon(
                                           M3EIcons.search_rounded,
