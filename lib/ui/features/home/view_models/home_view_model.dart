@@ -61,8 +61,11 @@ class HomeViewModel extends ChangeNotifier {
   List<HouseInfo> _houses = const [];
   List<AccessDevice> _devices = const [];
   List<DiscoveredBlePeripheral> _discoveredBlePeripherals = const [];
+  HouseInfo? _qrHouse;
   PodConfigDto _podConfig = const PodConfigDto();
   QrPass? _qrPass;
+  int _dashboardLoadId = 0;
+  int _qrRefreshId = 0;
   String _userMobile = '';
   String _userDisplayName = '';
 
@@ -105,7 +108,8 @@ class HomeViewModel extends ChangeNotifier {
   List<DiscoveredBlePeripheral> get discoveredBlePeripherals =>
       _discoveredBlePeripherals;
   QrPass? get qrPass => _qrPass;
-  bool get showQrSection => _podConfig.hasQrCode || _qrPass != null;
+  bool get showQrSection =>
+      (_qrHouse != null && _podConfig.hasQrCode) || _qrPass != null;
 
   bool get isLoadingDashboard => _isLoadingDashboard;
   bool get isRefreshingQr => _isRefreshingQr;
@@ -218,9 +222,7 @@ class HomeViewModel extends ChangeNotifier {
     final cachedSnapshot = _accessRepository.getCachedDashboard();
     if (cachedSnapshot != null) {
       _applyDashboardSnapshot(cachedSnapshot);
-      _qrPass = _accessRepository.getCachedQrPass(
-        cachedSnapshot.currentHouse.projectCode,
-      );
+      _setQrContext(cachedSnapshot.currentHouse, cachedSnapshot.podConfig);
       notifyListeners();
     }
 
@@ -329,6 +331,8 @@ class HomeViewModel extends ChangeNotifier {
   }
 
   Future<void> loadAllData({HouseInfo? selectedHouse}) async {
+    final loadId = ++_dashboardLoadId;
+    bool isCurrentLoad() => !_isDisposed && loadId == _dashboardLoadId;
     _isLoadingDashboard = true;
     _errorMessage = null;
     notifyListeners();
@@ -336,24 +340,20 @@ class HomeViewModel extends ChangeNotifier {
     try {
       final snapshot = await _accessRepository.loadDashboard(
         selectedHouse: selectedHouse ?? _currentHouse,
+        onQrContextReady: (house, config) {
+          if (!isCurrentLoad()) return;
+          _setQrContext(house, config);
+          unawaited(refreshQrCode());
+        },
       );
-      _applyDashboardSnapshot(snapshot);
-
-      // Emit cached QR pass first for instant display (§5.8)
-      final cachedQr =
-          _accessRepository.getCachedQrPass(snapshot.currentHouse.projectCode);
-      if (cachedQr != null && _qrPass == null) {
-        _qrPass = cachedQr;
+      if (isCurrentLoad()) _applyDashboardSnapshot(snapshot);
+    } catch (e) {
+      if (isCurrentLoad()) _errorMessage = '加载门禁数据失败：$e';
+    } finally {
+      if (isCurrentLoad()) {
+        _isLoadingDashboard = false;
         notifyListeners();
       }
-
-      // Refresh QR pass in parallel
-      unawaited(refreshQrCode());
-    } catch (e) {
-      _errorMessage = '加载门禁数据失败：$e';
-    } finally {
-      _isLoadingDashboard = false;
-      notifyListeners();
     }
   }
 
@@ -361,7 +361,6 @@ class HomeViewModel extends ChangeNotifier {
     _currentHouse = snapshot.currentHouse;
     _houses = snapshot.houses;
     _devices = snapshot.devices;
-    _podConfig = snapshot.podConfig;
     _userMobile = snapshot.userMobile;
     _userDisplayName = snapshot.userDisplayName;
     _quickDeviceOrder = _accessRepository.getQuickDeviceOrder(
@@ -369,32 +368,48 @@ class HomeViewModel extends ChangeNotifier {
     );
   }
 
-  Future<void> refreshQrCode() async {
-    final house = _currentHouse;
-    if (house == null || _isRefreshingQr) return;
+  void _setQrContext(HouseInfo house, PodConfigDto config) {
+    if (_qrHouse?.houseCode != house.houseCode ||
+        _qrHouse?.projectCode != house.projectCode ||
+        _podConfig.usesNewEncryptInfoQr != config.usesNewEncryptInfoQr) {
+      _qrRefreshId++;
+      _isRefreshingQr = false;
+      _qrPass = _accessRepository.getCachedQrPass(house.projectCode);
+    }
+    _qrHouse = house;
+    _podConfig = config;
+  }
 
+  Future<void> refreshQrCode() async {
+    final house = _qrHouse;
+    if (_isDisposed || house == null || _isRefreshingQr) return;
+
+    final refreshId = ++_qrRefreshId;
+    bool isCurrentRefresh() => !_isDisposed && refreshId == _qrRefreshId;
     _isRefreshingQr = true;
     notifyListeners();
 
     try {
-      _qrPass = await _accessRepository.refreshQrPass(
+      final qrPass = await _accessRepository.refreshQrPass(
         house: house,
         podConfig: _podConfig,
       );
+      if (isCurrentRefresh()) _qrPass = qrPass;
     } catch (e) {
       // Keep cached QR pass if available, or surface error if none
-      if (_qrPass == null) {
+      if (isCurrentRefresh() && _qrPass == null) {
         _errorMessage = '获取通行二维码失败：$e';
       }
     } finally {
-      _isRefreshingQr = false;
-      notifyListeners();
+      if (isCurrentRefresh()) {
+        _isRefreshingQr = false;
+        notifyListeners();
+      }
     }
   }
 
   Future<void> selectHouse(HouseInfo house) async {
     if (_currentHouse?.houseCode == house.houseCode) return;
-    _qrPass = _accessRepository.getCachedQrPass(house.projectCode);
     await loadAllData(selectedHouse: house);
   }
 

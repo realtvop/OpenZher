@@ -13,7 +13,7 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  test('warm dashboard refresh uses two network rounds', () async {
+  test('dashboard provides QR context before door requests finish', () async {
     SharedPreferences.setMockInitialValues({});
     final storage = await LocalStorageService.create();
     await storage.saveTokenData(
@@ -31,6 +31,7 @@ void main() {
 
     final requestedPaths = <String>[];
     final housesResponse = Completer<http.Response>();
+    final doorsResponse = Completer<http.Response>();
     final client = MockClient((request) {
       requestedPaths.add(request.url.path);
       if (request.url.path.endsWith('/zhuzher/user/detail')) {
@@ -56,7 +57,7 @@ void main() {
         return Future.value(_response(<String, dynamic>{}));
       }
       if (request.url.path.endsWith('/open/v2/devices')) {
-        return Future.value(_response(<dynamic>[]));
+        return doorsResponse.future;
       }
       if (request.url.path.endsWith('/entrance/v1/devices')) {
         return Future.value(_response({'yunding': <dynamic>[]}));
@@ -78,7 +79,10 @@ void main() {
       bleService: BleDoorService(),
     );
 
-    final dashboardFuture = repository.loadDashboard();
+    String? qrHouseCode;
+    final dashboardFuture = repository.loadDashboard(
+      onQrContextReady: (house, _) => qrHouseCode = house.houseCode,
+    );
     for (var i = 0; i < 20 && requestedPaths.length < 6; i += 1) {
       await Future<void>.delayed(Duration.zero);
     }
@@ -109,6 +113,10 @@ void main() {
         },
       ]),
     );
+    await Future<void>.delayed(Duration.zero);
+    expect(qrHouseCode, 'HOUSE-1');
+
+    doorsResponse.complete(_response(<dynamic>[]));
     final snapshot = await dashboardFuture;
 
     expect(snapshot.currentHouse.houseCode, 'HOUSE-1');

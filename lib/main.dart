@@ -50,20 +50,13 @@ Future<void> main() async {
     currentVersion: appVersion,
   );
 
-  var initialSession = authRepository.restoreCachedSession();
-  // An expired token cannot safely enter Home. A still-valid token is
-  // refreshed after Home's first frame instead.
-  if (initialSession?.isExpired == true) {
-    initialSession = await authRepository.refreshSessionIfNeeded();
-  }
-
   runApp(
     ZhuzherApp(
       storage: storage,
       authRepository: authRepository,
       accessRepository: accessRepository,
       updateService: updateService,
-      initialSession: initialSession,
+      initialSession: authRepository.restoreCachedSession(),
     ),
   );
 }
@@ -92,11 +85,21 @@ class _ZhuzherAppState extends State<ZhuzherApp> {
   UserSession? _session;
   LoginViewModel? _loginViewModel;
   HomeViewModel? _homeViewModel;
+  late bool _isRestoringSession;
 
   @override
   void initState() {
     super.initState();
-    _session = widget.initialSession;
+    final cachedSession = widget.initialSession;
+    _isRestoringSession = cachedSession?.isExpired == true;
+    if (_isRestoringSession) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_restoreExpiredSession());
+      });
+      return;
+    }
+
+    _session = cachedSession;
     _rebuildViewModels();
     if (_session != null &&
         (widget.authRepository.isCloudSyncMode || _session!.shouldRefresh)) {
@@ -104,6 +107,21 @@ class _ZhuzherAppState extends State<ZhuzherApp> {
         if (mounted) unawaited(_syncOrRefreshAfterFirstFrame());
       });
     }
+  }
+
+  Future<void> _restoreExpiredSession() async {
+    UserSession? session;
+    try {
+      session = await widget.authRepository.refreshSessionIfNeeded();
+    } catch (_) {
+      // Fall back to login if session restoration fails.
+    }
+    if (!mounted) return;
+    setState(() {
+      _isRestoringSession = false;
+      _session = session?.isExpired == false ? session : null;
+      _rebuildViewModels();
+    });
   }
 
   Future<void> _syncOrRefreshAfterFirstFrame() async {
@@ -188,7 +206,12 @@ class _ZhuzherAppState extends State<ZhuzherApp> {
       },
       home: AnimatedSwitcher(
         duration: const Duration(milliseconds: 280),
-        child: _session == null
+        child: _isRestoringSession
+            ? const Scaffold(
+                key: ValueKey('restoring_session'),
+                body: Center(child: Text('正在恢复会话…')),
+              )
+            : _session == null
             ? LoginScreen(
                 key: const ValueKey('login_screen'),
                 viewModel: _loginViewModel!,

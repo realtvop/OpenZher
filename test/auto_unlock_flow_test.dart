@@ -20,6 +20,7 @@ import 'package:flutter_app/ui/features/home/views/widgets/device_tile.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -141,7 +142,7 @@ void main() {
     },
   );
 
-  testWidgets('uncached launch shows an interactive shell without a spinner', (
+  testWidgets('uncached launch displays the QR while doors are loading', (
     tester,
   ) async {
     final dependencies = await createDependencies();
@@ -180,6 +181,14 @@ void main() {
     );
     expect(find.byType(M3ELoadingIndicator), findsNothing);
     expect(find.byIcon(M3EIcons.settings_rounded), findsOneWidget);
+
+    repository.provideQrContext();
+    await tester.pumpAndSettle();
+    expect(find.byType(QrImageView), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('dashboard-sync-placeholder')),
+      findsOneWidget,
+    );
 
     repository.complete();
     await tester.pumpAndSettle();
@@ -443,7 +452,11 @@ class _FakeAccessRepository extends AccessRepository {
   @override
   Future<AccessDashboardSnapshot> loadDashboard({
     HouseInfo? selectedHouse,
-  }) async => snapshot;
+    void Function(HouseInfo house, PodConfigDto config)? onQrContextReady,
+  }) async {
+    onQrContextReady?.call(snapshot.currentHouse, snapshot.podConfig);
+    return snapshot;
+  }
 
   @override
   Future<void> startBleScan({
@@ -485,6 +498,7 @@ class _FakeAccessRepository extends AccessRepository {
 
 class _PendingAccessRepository extends _FakeAccessRepository {
   final Completer<AccessDashboardSnapshot> _dashboard = Completer();
+  void Function(HouseInfo, PodConfigDto)? _onQrContextReady;
 
   _PendingAccessRepository({
     required super.apiClient,
@@ -498,7 +512,14 @@ class _PendingAccessRepository extends _FakeAccessRepository {
   @override
   Future<AccessDashboardSnapshot> loadDashboard({
     HouseInfo? selectedHouse,
-  }) => _dashboard.future;
+    void Function(HouseInfo house, PodConfigDto config)? onQrContextReady,
+  }) {
+    _onQrContextReady = onQrContextReady;
+    return _dashboard.future;
+  }
+
+  void provideQrContext() =>
+      _onQrContextReady?.call(snapshot.currentHouse, snapshot.podConfig);
 
   void complete() => _dashboard.complete(snapshot);
 }

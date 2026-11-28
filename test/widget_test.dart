@@ -1,13 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_app/data/crypto/zhuzher_crypto.dart';
+import 'package:flutter_app/data/models/api_models.dart';
+import 'package:flutter_app/data/repositories/access_repository.dart';
 import 'package:flutter_app/data/repositories/auth_repository.dart';
 import 'package:flutter_app/data/services/api_client.dart';
+import 'package:flutter_app/data/services/ble_door_service.dart';
 import 'package:flutter_app/data/services/device_info_service.dart';
 import 'package:flutter_app/data/services/local_storage_service.dart';
 import 'package:flutter_app/domain/models/access_device.dart';
 import 'package:flutter_app/domain/models/auto_unlock_settings.dart';
 import 'package:flutter_app/domain/models/cloud_sync.dart';
 import 'package:flutter_app/domain/models/user_session.dart';
+import 'package:flutter_app/main.dart';
 import 'package:flutter_app/ui/core/theme/expressive_theme.dart';
 import 'package:flutter_app/ui/features/auth/view_models/login_view_model.dart';
 import 'package:flutter_app/ui/features/auth/views/login_screen.dart';
@@ -15,6 +21,8 @@ import 'package:flutter_app/ui/features/home/views/widgets/device_tile.dart';
 import 'package:flutter_app/ui/features/home/views/widgets/quick_device_list.dart';
 import 'package:flutter_app/ui/features/settings/views/settings_screen.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -123,6 +131,54 @@ void main() {
         isFalse,
       );
     });
+  });
+
+  testWidgets('expired session displays a screen while refresh is pending', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final storage = await LocalStorageService.create();
+    await storage.saveTokenData(
+      const TokenDataDto(
+        accessToken: 'expired-token',
+        refreshToken: 'refresh-token',
+        expires: 1,
+        expiresIn: 3600,
+        userId: 'USER-1',
+      ),
+    );
+    final response = Completer<http.Response>();
+    final client = MockClient((request) {
+      expect(request.url.path, '/auth/v3/external/oauth/accessToken');
+      return response.future;
+    });
+    addTearDown(client.close);
+    final apiClient = ZhuzherApiClient(
+      storage: storage,
+      deviceInfo: const DeviceInfo(model: 'Test', osVersion: '1'),
+      httpClient: client,
+    );
+    final authRepository = AuthRepository(apiClient: apiClient, storage: storage);
+    await tester.pumpWidget(
+      ZhuzherApp(
+        storage: storage,
+        authRepository: authRepository,
+        accessRepository: AccessRepository(
+          apiClient: apiClient,
+          storage: storage,
+          bleService: BleDoorService(),
+        ),
+        initialSession: authRepository.restoreCachedSession(),
+      ),
+    );
+
+    expect(find.text('正在恢复会话…'), findsOneWidget);
+    expect(find.text('登录'), findsNothing);
+
+    response.complete(http.Response('', 401));
+    await tester.pumpAndSettle();
+    expect(find.text('正在恢复会话…'), findsNothing);
+    expect(find.text('登录'), findsOneWidget);
   });
 
   testWidgets('LoginScreen renders Material 3 Expressive login form', (
