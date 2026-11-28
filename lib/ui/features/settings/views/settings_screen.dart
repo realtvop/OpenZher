@@ -315,7 +315,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (syncAction == null) return;
 
     setState(() => _isSyncingToWatch = true);
-    String? message;
+    var message = '';
     try {
       message = await syncAction();
     } catch (error) {
@@ -325,7 +325,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         setState(() => _isSyncingToWatch = false);
       }
     }
-    if (!mounted || message == null || message.isEmpty) return;
+    if (!mounted || message.isEmpty) return;
     M3ESnackbar.show(
       context,
       message: message,

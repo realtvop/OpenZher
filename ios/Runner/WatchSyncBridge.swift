@@ -8,6 +8,7 @@ final class WatchSyncBridge: NSObject, WCSessionDelegate {
 
   private let defaults: UserDefaults
   private var channel: FlutterMethodChannel?
+  private var pendingPushes: [(payload: [String: Any], result: FlutterResult)] = []
 
   init(defaults: UserDefaults = .standard) {
     self.defaults = defaults
@@ -125,9 +126,19 @@ final class WatchSyncBridge: NSObject, WCSessionDelegate {
       session.delegate = self
     }
     if session.activationState != .activated {
+      pendingPushes.append((payload: payload, result: result))
       session.activate()
+      return
     }
 
+    deliverPairingPayload(payload, using: session, result: result)
+  }
+
+  private func deliverPairingPayload(
+    _ payload: [String: Any],
+    using session: WCSession,
+    result: @escaping FlutterResult
+  ) {
     guard session.isPaired else {
       result([
         "ok": false,
@@ -214,7 +225,27 @@ final class WatchSyncBridge: NSObject, WCSessionDelegate {
     activationDidCompleteWith activationState: WCSessionActivationState,
     error: Error?
   ) {
-    // 激活完成后无需额外操作；手表主动拉取和 iPhone 推送均可正常工作
+    DispatchQueue.main.async { [weak self] in
+      guard let self, !self.pendingPushes.isEmpty else { return }
+      let items = self.pendingPushes
+      self.pendingPushes.removeAll()
+      if activationState == .activated {
+        for item in items {
+          self.deliverPairingPayload(item.payload, using: session, result: item.result)
+        }
+      } else {
+        let reason = error?.localizedDescription ?? "WatchConnectivity 会话未激活"
+        for item in items {
+          item.result([
+            "ok": false,
+            "deliveredImmediately": false,
+            "isPaired": false,
+            "isWatchAppInstalled": false,
+            "message": "同步到 Apple Watch 失败：\(reason)",
+          ])
+        }
+      }
+    }
   }
 
   func sessionDidBecomeInactive(_ session: WCSession) {}
