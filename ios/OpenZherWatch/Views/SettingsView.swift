@@ -53,7 +53,7 @@ struct SettingsView: View {
                     showUnpairConfirmation = true
                 } label: {
                     HStack {
-                        Image(systemName: "link.badge.plus")
+                        Image(systemName: "trash")
                         Text("解除配对（仅清除手表本地）")
                     }
                 }

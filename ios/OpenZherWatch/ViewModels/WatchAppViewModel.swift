@@ -169,8 +169,8 @@ final class WatchAppViewModel: ObservableObject {
 
         let syncOk = await syncCloudSessionAndRefreshIfNeeded(force: true, silent: false)
         guard syncOk, isPaired else { return }
-        await refreshDashboard(selectedHouse: currentHouse, silent: false)
-        if statusBanner == nil || statusBanner?.isSuccess == true {
+        let dashboardOk = await refreshDashboard(selectedHouse: currentHouse, silent: false)
+        if dashboardOk {
             showBanner(isSuccess: true, message: "已同步 \(devices.count) 个门禁")
         }
     }
@@ -236,8 +236,9 @@ final class WatchAppViewModel: ObservableObject {
         return true
     }
 
-    func refreshDashboard(selectedHouse: HouseInfo? = nil, silent: Bool = false) async {
-        guard isPaired else { return }
+    @discardableResult
+    func refreshDashboard(selectedHouse: HouseInfo? = nil, silent: Bool = false) async -> Bool {
+        guard isPaired else { return false }
         dashboardRequestId += 1
         let requestId = dashboardRequestId
 
@@ -264,7 +265,7 @@ final class WatchAppViewModel: ObservableObject {
             }
 
             let userDetail = try await apiClient.fetchUserDetail()
-            guard requestId == dashboardRequestId else { return }
+            guard requestId == dashboardRequestId else { return false }
 
             if !userDetail.mainStreetCode.isEmpty {
                 streetCode = userDetail.mainStreetCode
@@ -310,10 +311,11 @@ final class WatchAppViewModel: ObservableObject {
                 : displayUserName
 
             let hasHouse = !requestHouse.projectCode.isEmpty && !requestHouse.houseCode.isEmpty
+            let resolvedStreetCode = streetCode
 
             async let housesTask: [HouseInfo] = {
                 guard !projectCode.isEmpty else { return [] }
-                return (try? await self.apiClient.fetchProjectHouses(projectCode: projectCode, streetCode: streetCode)) ?? []
+                return (try? await self.apiClient.fetchProjectHouses(projectCode: projectCode, streetCode: resolvedStreetCode)) ?? []
             }()
 
             async let easygoTask: [EasygoDeviceDTO] = {
@@ -339,7 +341,7 @@ final class WatchAppViewModel: ObservableObject {
             }()
 
             let (fetchedHouses, easygoDtos, yundingDtos, wrDtos) = await (housesTask, easygoTask, yundingTask, wanruiTask)
-            guard requestId == dashboardRequestId else { return }
+            guard requestId == dashboardRequestId else { return false }
 
             let finalHouses = fetchedHouses.isEmpty ? [resolvedMainHouse] : fetchedHouses
             let activeHouse: HouseInfo
@@ -406,11 +408,13 @@ final class WatchAppViewModel: ObservableObject {
                 updatedAt: Date()
             )
             storage.saveDashboard(dashboard)
+            return true
         } catch {
             if !silent {
                 showBanner(isSuccess: false, message: error.localizedDescription)
                 WKInterfaceDevice.current().play(.failure)
             }
+            return false
         }
     }
 

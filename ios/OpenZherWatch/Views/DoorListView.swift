@@ -168,16 +168,6 @@ struct DoorListView: View {
             }
             .tint(.yellow)
         }
-        .contextMenu {
-            Button {
-                viewModel.toggleFavorite(device)
-            } label: {
-                Label(
-                    device.isFavorite ? "取消收藏" : "收藏门禁",
-                    systemImage: device.isFavorite ? "star.slash" : "star.fill"
-                )
-            }
-        }
     }
 
     private func bannerIcon(for banner: WatchStatusBanner) -> String {
