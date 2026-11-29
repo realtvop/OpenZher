@@ -30,14 +30,12 @@ struct DoorListView: View {
             }
             .navigationTitle("开这儿")
             .toolbar {
-                ToolbarItem(placement: .bottomBar) {
-                    HStack {
-                        Spacer()
-                        NavigationLink {
-                            SettingsView(viewModel: viewModel)
-                        } label: {
-                            Image(systemName: "gearshape")
-                        }
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink {
+                        SettingsView(viewModel: viewModel)
+                    } label: {
+                        Image(systemName: "gearshape")
+                            .foregroundStyle(.white)
                     }
                 }
             }
