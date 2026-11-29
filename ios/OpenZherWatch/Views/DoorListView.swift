@@ -56,7 +56,7 @@ struct DoorListView: View {
                             ProgressView()
                                 .tint(Self.brandAccent)
                         } else {
-                            Image(systemName: "dot.radiowaves.left.and.right")
+                            BluetoothIcon(size: 17, lineWidth: 1.8)
                                 .foregroundStyle(Self.brandAccent)
                         }
                     }
@@ -164,15 +164,13 @@ struct DoorListView: View {
 
                         if device.isBleNearby {
                             HStack(spacing: 2) {
-                                Image(systemName: "dot.radiowaves.left.and.right")
-                                    .font(.caption2)
+                                BluetoothIcon(size: 11, lineWidth: 1.3)
                                 Text("附近")
                                     .font(.caption2)
                             }
                             .foregroundStyle(Self.brandAccent)
                         } else if device.supportsBluetooth {
-                            Image(systemName: "dot.radiowaves.left.and.right")
-                                .font(.caption2)
+                            BluetoothIcon(size: 11, lineWidth: 1.3)
                                 .foregroundStyle(.secondary)
                         }
 
@@ -231,5 +229,41 @@ struct DoorListView: View {
     private func bannerColor(for banner: WatchStatusBanner) -> Color {
         if banner.isInfo { return .blue }
         return banner.isSuccess ? Self.brandAccent : .orange
+    }
+}
+
+/// 系统 SF Symbols 不包含蓝牙商标图标，使用轻量 SwiftUI 矢量路径绘制标准蓝牙符号。
+private struct BluetoothIcon: View {
+    var size: CGFloat = 12
+    var lineWidth: CGFloat = 1.4
+
+    var body: some View {
+        BluetoothShape()
+            .stroke(style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct BluetoothShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        let left = rect.minX + w * 0.20
+        let center = rect.minX + w * 0.50
+        let right = rect.minX + w * 0.80
+        let top = rect.minY + h * 0.12
+        let midTop = rect.minY + h * 0.31
+        let midBottom = rect.minY + h * 0.69
+        let bottom = rect.minY + h * 0.88
+
+        var path = Path()
+        path.move(to: CGPoint(x: left, y: midTop))
+        path.addLine(to: CGPoint(x: right, y: midBottom))
+        path.addLine(to: CGPoint(x: center, y: bottom))
+        path.addLine(to: CGPoint(x: center, y: top))
+        path.addLine(to: CGPoint(x: right, y: midTop))
+        path.addLine(to: CGPoint(x: left, y: midBottom))
+        return path
     }
 }
