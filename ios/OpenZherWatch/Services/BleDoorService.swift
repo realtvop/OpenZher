@@ -15,21 +15,21 @@ struct BleDoorError: Error, LocalizedError, Equatable {
 @MainActor
 final class BleDoorService: NSObject, ObservableObject {
     // §6.2 GATT UUID 常量（与 ble_door_service.dart 严格一致）
-    static let uuidService1 = CBUUID(string: "0000ffe0-0000-1000-8000-00805f9b34fb")
-    static let uuidNotifyJs = CBUUID(string: "0000ffe8-0000-1000-8000-00805f9b34fb")
-    static let uuidWriteJs = CBUUID(string: "0000ffe7-0000-1000-8000-00805f9b34fb")
-    static let uuidPuyun = CBUUID(string: "0000ffe1-0000-1000-8000-00805f9b34fb")
-    static let uuidNotifySr = CBUUID(string: "00001002-0000-1000-8000-00805f9b34fb")
-    static let uuidWriteSr = CBUUID(string: "00001001-0000-1000-8000-00805f9b34fb")
-    static let uuidNotifyXm = CBUUID(string: "0000878b-0000-1000-8000-00805f9b34fb")
-    static let uuidWriteXm = CBUUID(string: "0000878c-0000-1000-8000-00805f9b34fb")
+    nonisolated static let uuidService1 = CBUUID(string: "0000ffe0-0000-1000-8000-00805f9b34fb")
+    nonisolated static let uuidNotifyJs = CBUUID(string: "0000ffe8-0000-1000-8000-00805f9b34fb")
+    nonisolated static let uuidWriteJs = CBUUID(string: "0000ffe7-0000-1000-8000-00805f9b34fb")
+    nonisolated static let uuidPuyun = CBUUID(string: "0000ffe1-0000-1000-8000-00805f9b34fb")
+    nonisolated static let uuidNotifySr = CBUUID(string: "00001002-0000-1000-8000-00805f9b34fb")
+    nonisolated static let uuidWriteSr = CBUUID(string: "00001001-0000-1000-8000-00805f9b34fb")
+    nonisolated static let uuidNotifyXm = CBUUID(string: "0000878b-0000-1000-8000-00805f9b34fb")
+    nonisolated static let uuidWriteXm = CBUUID(string: "0000878c-0000-1000-8000-00805f9b34fb")
 
     // §6.1 超时常量
-    static let defaultScanTimeout: TimeInterval = 6.0
-    static let quickScanTimeout: TimeInterval = 2.0
-    static let stateWaitTimeout: TimeInterval = 2.0
-    static let connectTimeout: TimeInterval = 5.0
-    static let writeTimeout: TimeInterval = 4.0
+    nonisolated static let defaultScanTimeout: TimeInterval = 6.0
+    nonisolated static let quickScanTimeout: TimeInterval = 2.0
+    nonisolated static let stateWaitTimeout: TimeInterval = 2.0
+    nonisolated static let connectTimeout: TimeInterval = 5.0
+    nonisolated static let writeTimeout: TimeInterval = 4.0
 
     @Published private(set) var isScanning: Bool = false
     @Published private(set) var discoveredPeripherals: [DiscoveredBlePeripheral] = []

@@ -52,13 +52,13 @@ final class WatchAppViewModel: ObservableObject {
     init(
         storage: WatchStorage = WatchStorage(),
         cloudSyncClient: CloudSyncClient = CloudSyncClient(),
-        bleService: BleDoorService = BleDoorService(),
+        bleService: BleDoorService? = nil,
         watchConnectivityReceiver: WatchConnectivityReceiver = WatchConnectivityReceiver()
     ) {
         self.storage = storage
         self.cloudSyncClient = cloudSyncClient
         self.apiClient = ZhuzherApiClient(storage: storage)
-        self.bleService = bleService
+        self.bleService = bleService ?? BleDoorService()
         self.watchConnectivityReceiver = watchConnectivityReceiver
 
         setupBleObservers()
