@@ -22,20 +22,7 @@ struct PairingView: View {
                     }
                 }
 
-                Section("从 iPhone 同步") {
-                    Text("若已在 iPhone 端配置云同步，可点击下方按钮直接获取，或在手机设置中点击「同步到 Apple Watch」。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(viewModel.isPhoneReachable ? Color.green : Color.secondary)
-                            .frame(width: 8, height: 8)
-                        Text(viewModel.isPhoneReachable ? "iPhone 已连接" : "iPhone 未在前台")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-
+                Section("iPhone 同步") {
                     Button {
                         Task {
                             await viewModel.requestPairingFromPhone()
@@ -45,18 +32,14 @@ struct PairingView: View {
                             if viewModel.isRequestingFromPhone || viewModel.isPairing {
                                 ProgressView()
                             }
-                            Text(
-                                viewModel.isRequestingFromPhone
-                                    ? "正在获取..."
-                                    : (viewModel.isPairing ? "正在连接..." : "从 iPhone 获取配对")
-                            )
+                            Text(viewModel.isRequestingFromPhone ? "获取中..." : "从 iPhone 获取配对")
                         }
                         .frame(maxWidth: .infinity)
                     }
                     .disabled(isBusy)
                 }
 
-                Section("粘贴配对 JSON") {
+                Section("配对 JSON") {
                     TextField("{\"url\":\"...\",\"secret\":\"...\"}", text: $pairingJson)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -70,7 +53,7 @@ struct PairingView: View {
                             if viewModel.isPairing {
                                 ProgressView()
                             }
-                            Text(viewModel.isPairing ? "正在连接..." : "解析并连接")
+                            Text("连接")
                         }
                         .frame(maxWidth: .infinity)
                     }
@@ -82,7 +65,7 @@ struct PairingView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
 
-                    SecureField("访问密钥（至少 32 位）", text: $secret)
+                    SecureField("访问密钥", text: $secret)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
 
@@ -95,7 +78,7 @@ struct PairingView: View {
                             if viewModel.isPairing {
                                 ProgressView()
                             }
-                            Text(viewModel.isPairing ? "正在连接..." : "连接 Worker")
+                            Text("连接 Worker")
                         }
                         .frame(maxWidth: .infinity)
                     }
@@ -106,7 +89,7 @@ struct PairingView: View {
                     )
                 }
             }
-            .navigationTitle("配对 Worker")
+            .navigationTitle("开这儿")
         }
     }
 }

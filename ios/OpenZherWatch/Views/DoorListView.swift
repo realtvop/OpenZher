@@ -2,118 +2,107 @@ import SwiftUI
 
 struct DoorListView: View {
     @ObservedObject var viewModel: WatchAppViewModel
+    @State private var selectedPage: Int = 0
 
-    private var navigationTitleText: String {
-        if let project = viewModel.currentHouse?.projectName, !project.isEmpty {
-            return project
-        }
-        return "OpenZher"
+    private static let brandAccent = Color(red: 0.42, green: 0.84, blue: 0.63)
+
+    private var hasFavorites: Bool {
+        !viewModel.favoriteDevices.isEmpty
     }
 
     var body: some View {
         NavigationStack {
-            List {
-                if let banner = viewModel.statusBanner {
-                    Section {
-                        HStack(spacing: 6) {
-                            Image(systemName: bannerIcon(for: banner))
-                                .foregroundStyle(bannerColor(for: banner))
-                            Text(banner.message)
-                                .font(.footnote)
-                                .foregroundStyle(bannerColor(for: banner))
-                        }
-                    }
-                } else if viewModel.isSyncing {
-                    Section {
-                        HStack(spacing: 6) {
-                            ProgressView()
-                            Text("正在同步...")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-
+            Group {
                 if viewModel.devices.isEmpty {
-                    Section {
-                        if viewModel.isSyncing {
-                            HStack(spacing: 8) {
-                                ProgressView()
-                                Text("正在加载门禁...")
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                            }
-                        } else {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("暂无门禁设备")
-                                    .font(.headline)
-                                Text("请确认手机端已同步，或点击下方重新同步。")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                Button("立即同步") {
-                                    Task { await viewModel.syncNow() }
-                                }
-                            }
-                            .padding(.vertical, 4)
-                        }
+                    emptyOrLoadingPage
+                } else if hasFavorites {
+                    // watchOS 10 上下滚动衔接分页：第 1 页常用门禁（仅来自 Worker 同步），第 2 页全部门禁
+                    TabView(selection: $selectedPage) {
+                        favoritesPage
+                            .tag(0)
+                        allDoorsPage
+                            .tag(1)
                     }
+                    .tabViewStyle(.verticalPage)
                 } else {
-                    if !viewModel.favoriteDevices.isEmpty {
-                        Section("收藏门禁") {
-                            ForEach(viewModel.favoriteDevices) { device in
-                                doorRow(for: device)
-                            }
-                        }
-                    }
-
-                    if !viewModel.otherDevices.isEmpty {
-                        Section("全部门禁") {
-                            ForEach(viewModel.otherDevices) { device in
-                                doorRow(for: device)
-                            }
-                        }
-                    }
+                    allDoorsPage
                 }
-
-                Section {
-                    if viewModel.houses.count > 1 {
+            }
+            .navigationTitle("开这儿")
+            .toolbar {
+                ToolbarItem(placement: .bottomBar) {
+                    HStack {
+                        Spacer()
                         NavigationLink {
-                            HouseSwitcherView(viewModel: viewModel)
+                            SettingsView(viewModel: viewModel)
                         } label: {
-                            HStack {
-                                Image(systemName: "house")
-                                Text(viewModel.currentHouse?.displayLabel ?? "切换房屋")
-                                    .lineLimit(1)
-                            }
-                        }
-                    }
-
-                    NavigationLink {
-                        SettingsView(viewModel: viewModel)
-                    } label: {
-                        HStack {
                             Image(systemName: "gearshape")
-                            Text("设置与同步")
                         }
                     }
                 }
             }
-            .navigationTitle(navigationTitleText)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink {
-                        SettingsView(viewModel: viewModel)
-                    } label: {
-                        Image(systemName: "gearshape")
-                    }
+            .overlay(alignment: .bottom) {
+                if let banner = viewModel.statusBanner {
+                    toastView(banner)
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, 6)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.easeInOut(duration: 0.2), value: viewModel.statusBanner)
+            .onChange(of: hasFavorites) { _, newValue in
+                if !newValue {
+                    selectedPage = 0
                 }
             }
         }
     }
 
+    // MARK: - Pages
+
+    private var favoritesPage: some View {
+        List {
+            Section("常用门禁") {
+                ForEach(viewModel.favoriteDevices) { device in
+                    doorRow(for: device, showFavoriteIcon: false)
+                }
+            }
+        }
+    }
+
+    private var allDoorsPage: some View {
+        List {
+            Section("全部门禁 (\(viewModel.devices.count))") {
+                ForEach(viewModel.devices) { device in
+                    doorRow(for: device, showFavoriteIcon: true)
+                }
+            }
+        }
+    }
+
+    private var emptyOrLoadingPage: some View {
+        List {
+            if viewModel.isSyncing {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("同步中")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Button("同步门禁") {
+                    Task { await viewModel.syncNow() }
+                }
+            }
+        }
+    }
+
+    // MARK: - Components
+
     @ViewBuilder
-    private func doorRow(for device: AccessDevice) -> some View {
+    private func doorRow(for device: AccessDevice, showFavoriteIcon: Bool) -> some View {
         let isOpening = viewModel.openingDeviceKey == device.uniqueKey
+        let isRecentSuccess = viewModel.lastOpenedDeviceKey == device.uniqueKey
 
         Button {
             Task {
@@ -121,16 +110,29 @@ struct DoorListView: View {
             }
         } label: {
             HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(device.name)
                         .font(.body)
+                        .fontWeight(.medium)
                         .lineLimit(1)
                         .foregroundStyle(device.supportsRemote ? .primary : .secondary)
 
-                    HStack(spacing: 4) {
-                        Text(device.vendorLabel)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        if device.isFavorite && showFavoriteIcon {
+                            Image(systemName: "star.fill")
+                                .font(.caption2)
+                                .foregroundStyle(Self.brandAccent)
+                        }
+
+                        if !device.isOnline {
+                            Image(systemName: "icloud.slash")
+                                .font(.caption2)
+                                .foregroundStyle(.red)
+                        } else if device.supportsRemote {
+                            Image(systemName: "wifi")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
 
                         if !device.supportsRemote {
                             Text("仅蓝牙")
@@ -144,30 +146,29 @@ struct DoorListView: View {
 
                 if isOpening {
                     ProgressView()
-                } else if device.supportsRemote {
-                    Image(systemName: "lock.open")
-                        .font(.footnote)
-                        .foregroundStyle(.tint)
-                } else {
-                    Image(systemName: "bolt.slash")
-                        .font(.footnote)
-                        .foregroundStyle(.orange)
+                } else if isRecentSuccess {
+                    Image(systemName: "checkmark")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Self.brandAccent)
                 }
             }
             .contentShape(Rectangle())
         }
         .disabled(viewModel.openingDeviceKey != nil && !isOpening)
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button {
-                viewModel.toggleFavorite(device)
-            } label: {
-                Label(
-                    device.isFavorite ? "取消收藏" : "收藏",
-                    systemImage: device.isFavorite ? "star.slash" : "star.fill"
-                )
-            }
-            .tint(.yellow)
+    }
+
+    private func toastView(_ banner: WatchStatusBanner) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: bannerIcon(for: banner))
+                .font(.caption)
+            Text(banner.message)
+                .font(.caption2)
+                .lineLimit(2)
         }
+        .foregroundStyle(bannerColor(for: banner))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(.ultraThinMaterial, in: Capsule())
     }
 
     private func bannerIcon(for banner: WatchStatusBanner) -> String {
@@ -177,35 +178,6 @@ struct DoorListView: View {
 
     private func bannerColor(for banner: WatchStatusBanner) -> Color {
         if banner.isInfo { return .blue }
-        return banner.isSuccess ? .green : .orange
-    }
-}
-
-private struct HouseSwitcherView: View {
-    @ObservedObject var viewModel: WatchAppViewModel
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        List(viewModel.houses) { house in
-            let isSelected = viewModel.currentHouse?.isSameHouse(as: house) == true
-            Button {
-                Task {
-                    await viewModel.selectHouse(house)
-                    dismiss()
-                }
-            } label: {
-                HStack {
-                    Text(house.displayLabel)
-                        .font(.footnote)
-                        .lineLimit(2)
-                    Spacer()
-                    if isSelected {
-                        Image(systemName: "checkmark")
-                            .foregroundStyle(.tint)
-                    }
-                }
-            }
-        }
-        .navigationTitle("切换房屋")
+        return banner.isSuccess ? Self.brandAccent : .orange
     }
 }

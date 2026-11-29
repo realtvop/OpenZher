@@ -32,6 +32,7 @@ final class WatchAppViewModel: ObservableObject {
     @Published var pairingError: String?
     @Published var isSyncing: Bool = false
     @Published var openingDeviceKey: String?
+    @Published var lastOpenedDeviceKey: String?
     @Published var statusBanner: WatchStatusBanner?
 
     private let storage: WatchStorage
@@ -104,7 +105,8 @@ final class WatchAppViewModel: ObservableObject {
             self.userMobile = cached.userMobile.isEmpty ? self.userMobile : cached.userMobile
             self.userDisplayName = cached.userDisplayName.isEmpty ? self.userDisplayName : cached.userDisplayName
             let favorites = storage.loadFavoriteKeys(projectCode: cached.currentHouse.projectCode)
-            self.devices = Self.applyFavoritesAndSort(cached.devices, favoriteKeys: favorites)
+            let quickOrder = storage.loadQuickDeviceOrder(projectCode: cached.currentHouse.projectCode)
+            self.devices = Self.applyFavoritesAndSort(cached.devices, favoriteKeys: favorites, quickOrder: quickOrder)
         }
     }
 
@@ -112,6 +114,7 @@ final class WatchAppViewModel: ObservableObject {
         guard isPaired else { return }
         await syncCloudSessionAndRefreshIfNeeded(force: false, silent: true)
         guard isPaired else { return }
+        await syncCloudPreferences(force: false)
         await refreshDashboard(selectedHouse: currentHouse, silent: true)
     }
 
@@ -228,7 +231,8 @@ final class WatchAppViewModel: ObservableObject {
                 let savedConfig = makeUpdatedConfig(baseConfig, from: snapshot)
                 applySnapshot(snapshot, config: savedConfig)
                 WKInterfaceDevice.current().play(.success)
-                showBanner(isSuccess: true, message: "配对成功，正在加载门禁", isInfo: true)
+                showBanner(isSuccess: true, message: "配对成功", isInfo: true)
+                await syncCloudPreferences(force: true)
                 await refreshDashboard(selectedHouse: nil, silent: false)
             }
         } catch {
@@ -246,10 +250,60 @@ final class WatchAppViewModel: ObservableObject {
 
         let syncOk = await syncCloudSessionAndRefreshIfNeeded(force: true, silent: false)
         guard syncOk, isPaired else { return }
+        await syncCloudPreferences(force: true)
         let dashboardOk = await refreshDashboard(selectedHouse: currentHouse, silent: false)
         if dashboardOk {
             showBanner(isSuccess: true, message: "已同步 \(devices.count) 个门禁")
         }
+    }
+
+    private func syncCloudPreferences(force: Bool) async {
+        guard let currentConfig = config else { return }
+        do {
+            let result = try await cloudSyncClient.fetchPreferences(
+                workerUrl: currentConfig.workerUrl,
+                secret: currentConfig.secret,
+                ifNoneMatchVersion: force ? nil : currentConfig.preferencesSyncedVersion
+            )
+            switch result {
+            case .notModified:
+                break
+            case .empty:
+                storage.clearPreferences()
+                var updated = currentConfig
+                updated.preferencesSyncedVersion = nil
+                storage.saveCloudSyncConfig(updated)
+                self.config = updated
+                reapplySyncedPreferencesToDevices()
+            case .preferences(let snapshot):
+                storage.savePreferences(snapshot)
+                var updated = currentConfig
+                updated.preferencesSyncedVersion = snapshot.version
+                storage.saveCloudSyncConfig(updated)
+                self.config = updated
+                reapplySyncedPreferencesToDevices()
+            }
+        } catch {
+            // 偏好同步失败不阻断门禁列表与开门功能，保留本地缓存
+        }
+    }
+
+    private func reapplySyncedPreferencesToDevices() {
+        guard let activeHouse = currentHouse, !devices.isEmpty else { return }
+        let favorites = storage.loadFavoriteKeys(projectCode: activeHouse.projectCode)
+        let quickOrder = storage.loadQuickDeviceOrder(projectCode: activeHouse.projectCode)
+        let updated = Self.applyFavoritesAndSort(devices, favoriteKeys: favorites, quickOrder: quickOrder)
+        self.devices = updated
+        let dashboard = CachedWatchDashboard(
+            currentHouse: activeHouse,
+            mainHouse: mainHouse,
+            houses: houses,
+            devices: updated,
+            userMobile: userMobile,
+            userDisplayName: userDisplayName,
+            updatedAt: Date()
+        )
+        storage.saveDashboard(dashboard)
     }
 
     @discardableResult
@@ -465,8 +519,9 @@ final class WatchAppViewModel: ObservableObject {
                 appendIfNeeded(device)
             }
 
+            let quickOrder = storage.loadQuickDeviceOrder(projectCode: activeHouse.projectCode)
             let mergedDevices = deduplicatedOrder.compactMap { deduplicatedMap[$0] }
-            let sortedDevices = Self.applyFavoritesAndSort(mergedDevices, favoriteKeys: favoriteKeys)
+            let sortedDevices = Self.applyFavoritesAndSort(mergedDevices, favoriteKeys: favoriteKeys, quickOrder: quickOrder)
 
             self.mainHouse = resolvedMainHouse
             self.currentHouse = activeHouse
@@ -495,7 +550,7 @@ final class WatchAppViewModel: ObservableObject {
         }
     }
 
-    // MARK: - House & Favorites
+    // MARK: - House
 
     func selectHouse(_ house: HouseInfo) async {
         currentHouse = house
@@ -503,33 +558,6 @@ final class WatchAppViewModel: ObservableObject {
             storage.saveProjectCode(house.projectCode)
         }
         await refreshDashboard(selectedHouse: house, silent: false)
-    }
-
-    func toggleFavorite(_ device: AccessDevice) {
-        let projectCode = currentHouse?.projectCode ?? device.projectCode ?? ""
-        var favoriteKeys = storage.loadFavoriteKeys(projectCode: projectCode)
-        if favoriteKeys.contains(device.uniqueKey) {
-            favoriteKeys.remove(device.uniqueKey)
-        } else {
-            favoriteKeys.insert(device.uniqueKey)
-        }
-        storage.saveFavoriteKeys(favoriteKeys, projectCode: projectCode)
-
-        let updated = Self.applyFavoritesAndSort(devices, favoriteKeys: favoriteKeys)
-        self.devices = updated
-        if let activeHouse = currentHouse {
-            let dashboard = CachedWatchDashboard(
-                currentHouse: activeHouse,
-                mainHouse: mainHouse,
-                houses: houses,
-                devices: updated,
-                userMobile: userMobile,
-                userDisplayName: userDisplayName,
-                updatedAt: Date()
-            )
-            storage.saveDashboard(dashboard)
-        }
-        WKInterfaceDevice.current().play(.click)
     }
 
     // MARK: - Remote Door Open
@@ -551,6 +579,7 @@ final class WatchAppViewModel: ObservableObject {
 
         do {
             try await executeRemoteOpen(for: device)
+            lastOpenedDeviceKey = device.uniqueKey
             WKInterfaceDevice.current().play(.success)
             showBanner(isSuccess: true, message: "「\(device.name)」开门成功")
         } catch let apiError as ZhuzherApiError where apiError.isSessionExpired {
@@ -559,6 +588,7 @@ final class WatchAppViewModel: ObservableObject {
             if recovered, let activeSession = session, !activeSession.token.isExpired {
                 do {
                     try await executeRemoteOpen(for: device)
+                    lastOpenedDeviceKey = device.uniqueKey
                     WKInterfaceDevice.current().play(.success)
                     showBanner(isSuccess: true, message: "「\(device.name)」开门成功")
                     return
@@ -621,6 +651,7 @@ final class WatchAppViewModel: ObservableObject {
         pairingError = nil
         statusBanner = nil
         openingDeviceKey = nil
+        lastOpenedDeviceKey = nil
         isSyncing = false
         WKInterfaceDevice.current().play(.click)
     }
@@ -635,6 +666,7 @@ final class WatchAppViewModel: ObservableObject {
             workerUrl: base.workerUrl,
             secret: base.secret,
             syncedVersion: snapshot.version,
+            preferencesSyncedVersion: base.preferencesSyncedVersion,
             lastSyncedAt: Date(),
             lastRefreshedAt: Date(timeIntervalSince1970: TimeInterval(snapshot.lastRefreshedAt)),
             lastRefreshStatus: snapshot.lastRefreshStatus,
@@ -664,12 +696,14 @@ final class WatchAppViewModel: ObservableObject {
             try? await Task.sleep(nanoseconds: dismissDelayNs)
             guard !Task.isCancelled else { return }
             self?.statusBanner = nil
+            self?.lastOpenedDeviceKey = nil
         }
     }
 
     private static func applyFavoritesAndSort(
         _ list: [AccessDevice],
-        favoriteKeys: Set<String>
+        favoriteKeys: Set<String>,
+        quickOrder: [String]
     ) -> [AccessDevice] {
         var favorites: [AccessDevice] = []
         var others: [AccessDevice] = []
@@ -679,6 +713,17 @@ final class WatchAppViewModel: ObservableObject {
                 favorites.append(item)
             } else {
                 others.append(item)
+            }
+        }
+        if !quickOrder.isEmpty {
+            var orderRank: [String: Int] = [:]
+            for (index, key) in quickOrder.enumerated() where orderRank[key] == nil {
+                orderRank[key] = index
+            }
+            favorites.sort {
+                let lhsRank = orderRank[$0.uniqueKey] ?? Int.max
+                let rhsRank = orderRank[$1.uniqueKey] ?? Int.max
+                return lhsRank < rhsRank
             }
         }
         return favorites + others

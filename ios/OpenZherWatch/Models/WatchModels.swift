@@ -4,6 +4,7 @@ struct CloudSyncConfig: Codable, Equatable {
     var workerUrl: String
     var secret: String
     var syncedVersion: Int?
+    var preferencesSyncedVersion: Int?
     var lastSyncedAt: Date?
     var lastRefreshedAt: Date?
     var lastRefreshStatus: String
@@ -13,6 +14,7 @@ struct CloudSyncConfig: Codable, Equatable {
         workerUrl: String,
         secret: String,
         syncedVersion: Int? = nil,
+        preferencesSyncedVersion: Int? = nil,
         lastSyncedAt: Date? = nil,
         lastRefreshedAt: Date? = nil,
         lastRefreshStatus: String = "never",
@@ -21,6 +23,7 @@ struct CloudSyncConfig: Codable, Equatable {
         self.workerUrl = Self.normalizeWorkerUrl(workerUrl)
         self.secret = secret.trimmingCharacters(in: .whitespacesAndNewlines)
         self.syncedVersion = syncedVersion
+        self.preferencesSyncedVersion = preferencesSyncedVersion
         self.lastSyncedAt = lastSyncedAt
         self.lastRefreshedAt = lastRefreshedAt
         self.lastRefreshStatus = lastRefreshStatus
@@ -317,6 +320,55 @@ struct CloudSessionSnapshot: Codable, Equatable {
             }
         }
         return result
+    }
+}
+
+struct CloudPreferencesSnapshot: Codable, Equatable {
+    var schemaVersion: Int
+    var version: Int
+    var updatedAt: Int
+    var favoriteDevicesByProject: [String: [String]]
+    var quickDeviceOrderByProject: [String: [String]]
+
+    enum CodingKeys: String, CodingKey {
+        case schemaVersion
+        case version
+        case updatedAt
+        case favoriteDevicesByProject
+        case quickDeviceOrderByProject
+    }
+
+    init(
+        schemaVersion: Int = 1,
+        version: Int,
+        updatedAt: Int,
+        favoriteDevicesByProject: [String: [String]] = [:],
+        quickDeviceOrderByProject: [String: [String]] = [:]
+    ) {
+        self.schemaVersion = schemaVersion
+        self.version = version
+        self.updatedAt = updatedAt
+        self.favoriteDevicesByProject = favoriteDevicesByProject
+        self.quickDeviceOrderByProject = quickDeviceOrderByProject
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decode(Int.self, forKey: .schemaVersion)
+        version = try container.decode(Int.self, forKey: .version)
+        updatedAt = try container.decode(Int.self, forKey: .updatedAt)
+        favoriteDevicesByProject = try container.decodeIfPresent([String: [String]].self, forKey: .favoriteDevicesByProject) ?? [:]
+        quickDeviceOrderByProject = try container.decodeIfPresent([String: [String]].self, forKey: .quickDeviceOrderByProject) ?? [:]
+
+        guard isValid else {
+            throw DecodingError.dataCorrupted(
+                DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "无效的云端偏好")
+            )
+        }
+    }
+
+    var isValid: Bool {
+        schemaVersion == 1 && version >= 1 && updatedAt >= 0
     }
 }
 

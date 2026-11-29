@@ -4,35 +4,49 @@ struct SettingsView: View {
     @ObservedObject var viewModel: WatchAppViewModel
     @State private var showUnpairConfirmation = false
 
+    private static let brandAccent = Color(red: 0.42, green: 0.84, blue: 0.63)
+
     private static let dateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "MM-dd HH:mm"
         return formatter
     }()
 
+    private var refreshSummary: String {
+        guard let config = viewModel.config else { return "待同步" }
+        let statusText: String
+        switch config.lastRefreshStatus {
+        case "ok":
+            statusText = "正常"
+        case "failed":
+            let code = config.lastRefreshErrorCode.map { " (\($0))" } ?? ""
+            statusText = "保活失败\(code)"
+        default:
+            statusText = "待同步"
+        }
+        if let ts = config.lastRefreshedAt ?? config.lastSyncedAt {
+            return "\(statusText) · \(Self.dateFormatter.string(from: ts))"
+        }
+        return statusText
+    }
+
     var body: some View {
         List {
-            Section("云同步信息") {
-                infoRow(title: "Worker", value: viewModel.config?.workerHost ?? "-")
-                infoRow(title: "账号", value: viewModel.displayUserName)
-                if !viewModel.displayUserMobile.isEmpty && viewModel.displayUserMobile != viewModel.displayUserName {
+            Section("账号信息") {
+                infoRow(title: "昵称", value: viewModel.displayUserName)
+                if !viewModel.displayUserMobile.isEmpty {
                     infoRow(title: "手机号", value: viewModel.displayUserMobile)
-                }
-                if let version = viewModel.config?.syncedVersion {
-                    infoRow(title: "同步版本", value: "v\(version)")
-                }
-                if let lastSyncedAt = viewModel.config?.lastSyncedAt {
-                    infoRow(title: "上次同步", value: Self.dateFormatter.string(from: lastSyncedAt))
-                }
-                if viewModel.config?.lastRefreshStatus == "failed" {
-                    let codeText = viewModel.config?.lastRefreshErrorCode.map { " (\($0))" } ?? ""
-                    Text("上次会话刷新失败\(codeText)")
-                        .font(.caption2)
-                        .foregroundStyle(.orange)
                 }
             }
 
-            Section("操作") {
+            Section("云同步") {
+                infoRow(title: "Worker 地址", value: viewModel.config?.workerHost ?? "-")
+                infoRow(
+                    title: "自动保活状态",
+                    value: refreshSummary,
+                    valueColor: viewModel.config?.lastRefreshStatus == "failed" ? .orange : Self.brandAccent
+                )
+
                 Button {
                     Task {
                         await viewModel.syncNow()
@@ -44,39 +58,40 @@ struct SettingsView: View {
                         } else {
                             Image(systemName: "arrow.triangle.2.circlepath")
                         }
-                        Text(viewModel.isSyncing ? "同步中..." : "立即同步会话与门禁")
+                        Text(viewModel.isSyncing ? "同步中..." : "立即同步")
                     }
                 }
                 .disabled(viewModel.isSyncing)
+            }
 
+            Section {
                 Button(role: .destructive) {
                     showUnpairConfirmation = true
                 } label: {
-                    HStack {
-                        Image(systemName: "trash")
-                        Text("解除配对（仅清除手表本地）")
-                    }
+                    Text("退出登录")
+                        .frame(maxWidth: .infinity)
                 }
             }
         }
         .navigationTitle("设置")
-        .alert("解除手表本地配对？", isPresented: $showUnpairConfirmation) {
+        .alert("仅退出本机？", isPresented: $showUnpairConfirmation) {
             Button("取消", role: .cancel) {}
-            Button("解除配对", role: .destructive) {
+            Button("退出登录", role: .destructive) {
                 viewModel.unpairLocal()
             }
         } message: {
-            Text("仅清除手表本地存储的密钥、会话与门禁缓存，不会删除 Worker 上的云端会话。")
+            Text("不影响云端与其他设备。")
         }
     }
 
-    private func infoRow(title: String, value: String) -> some View {
+    private func infoRow(title: String, value: String, valueColor: Color = .primary) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
             Text(value)
                 .font(.footnote)
+                .foregroundStyle(valueColor)
                 .lineLimit(2)
         }
     }

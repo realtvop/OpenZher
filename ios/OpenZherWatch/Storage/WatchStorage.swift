@@ -7,6 +7,7 @@ final class WatchStorage {
     private static let sessionAccount = "cloud_session_snapshot"
 
     private static let dashboardKey = "openzher_watch_dashboard"
+    private static let preferencesKey = "openzher_watch_preferences"
     private static let streetCodeKey = "openzher_watch_street_code"
     private static let projectCodeKey = "openzher_watch_project_code"
     private static let cookiesKey = "openzher_watch_cookies"
@@ -69,6 +70,36 @@ final class WatchStorage {
         defaults.removeObject(forKey: Self.dashboardKey)
     }
 
+    func loadPreferences() -> CloudPreferencesSnapshot? {
+        guard let data = defaults.data(forKey: Self.preferencesKey) else {
+            return nil
+        }
+        return try? decoder.decode(CloudPreferencesSnapshot.self, from: data)
+    }
+
+    func savePreferences(_ preferences: CloudPreferencesSnapshot) {
+        guard let data = try? encoder.encode(preferences) else { return }
+        defaults.set(data, forKey: Self.preferencesKey)
+    }
+
+    func clearPreferences() {
+        defaults.removeObject(forKey: Self.preferencesKey)
+    }
+
+    func loadFavoriteKeys(projectCode: String) -> Set<String> {
+        guard let prefs = loadPreferences(), !projectCode.isEmpty else {
+            return []
+        }
+        return Set(prefs.favoriteDevicesByProject[projectCode] ?? [])
+    }
+
+    func loadQuickDeviceOrder(projectCode: String) -> [String] {
+        guard let prefs = loadPreferences(), !projectCode.isEmpty else {
+            return []
+        }
+        return prefs.quickDeviceOrderByProject[projectCode] ?? []
+    }
+
     func loadStreetCode() -> String {
         defaults.string(forKey: Self.streetCodeKey) ?? ""
     }
@@ -83,17 +114,6 @@ final class WatchStorage {
 
     func saveProjectCode(_ code: String) {
         defaults.set(code, forKey: Self.projectCodeKey)
-    }
-
-    func loadFavoriteKeys(projectCode: String) -> Set<String> {
-        let key = favoriteStorageKey(for: projectCode)
-        let list = defaults.stringArray(forKey: key) ?? []
-        return Set(list)
-    }
-
-    func saveFavoriteKeys(_ keys: Set<String>, projectCode: String) {
-        let key = favoriteStorageKey(for: projectCode)
-        defaults.set(Array(keys), forKey: key)
     }
 
     func loadCookies() -> [String: [String: String]] {
@@ -133,6 +153,7 @@ final class WatchStorage {
         let previousUserId = loadCloudSession()?.token.userID
         if let previousUserId, previousUserId != snapshot.token.userID {
             clearDashboard()
+            clearPreferences()
             defaults.removeObject(forKey: Self.streetCodeKey)
             defaults.removeObject(forKey: Self.projectCodeKey)
         }
@@ -147,6 +168,7 @@ final class WatchStorage {
         deleteKeychainData(account: Self.configAccount)
         deleteKeychainData(account: Self.sessionAccount)
         defaults.removeObject(forKey: Self.dashboardKey)
+        defaults.removeObject(forKey: Self.preferencesKey)
         defaults.removeObject(forKey: Self.streetCodeKey)
         defaults.removeObject(forKey: Self.projectCodeKey)
         defaults.removeObject(forKey: Self.cookiesKey)
@@ -158,10 +180,6 @@ final class WatchStorage {
     }
 
     // MARK: - Private Helpers
-
-    private func favoriteStorageKey(for projectCode: String) -> String {
-        "\(Self.favoriteKeyPrefix)\(projectCode.isEmpty ? "default" : projectCode)"
-    }
 
     private func baseKeychainQuery(account: String) -> [String: Any] {
         [

@@ -6,6 +6,12 @@ enum CloudFetchResult: Equatable {
     case session(CloudSessionSnapshot)
 }
 
+enum CloudPreferencesFetchResult: Equatable {
+    case notModified
+    case empty
+    case preferences(CloudPreferencesSnapshot)
+}
+
 struct CloudSyncError: Error, LocalizedError, Equatable {
     let code: Int
     let message: String
@@ -89,6 +95,29 @@ final class CloudSyncClient {
         return (session: snapshot, refreshed: refreshed)
     }
 
+    func fetchPreferences(
+        workerUrl: String,
+        secret: String,
+        ifNoneMatchVersion: Int? = nil
+    ) async throws -> CloudPreferencesFetchResult {
+        let (data, response) = try await request(
+            method: "GET",
+            path: "/v1/preferences",
+            workerUrl: workerUrl,
+            secret: secret,
+            ifNoneMatchVersion: ifNoneMatchVersion
+        )
+        if response.statusCode == 304 {
+            return .notModified
+        }
+        let json = try parseSuccessJson(data: data, response: response)
+        if let hasPreferences = json["hasPreferences"] as? Bool, !hasPreferences {
+            return .empty
+        }
+        let snapshot = try decodePreferencesSnapshot(from: json)
+        return .preferences(snapshot)
+    }
+
     // MARK: - Private Helpers
 
     private static let invalidResponseError = CloudSyncError(
@@ -164,6 +193,19 @@ final class CloudSyncClient {
               JSONSerialization.isValidJSONObject(sessionObj),
               let sessionData = try? JSONSerialization.data(withJSONObject: sessionObj),
               let snapshot = try? JSONDecoder().decode(CloudSessionSnapshot.self, from: sessionData),
+              snapshot.isValid else {
+            throw Self.invalidResponseError
+        }
+        return snapshot
+    }
+
+    private func decodePreferencesSnapshot(from json: [String: Any]) throws -> CloudPreferencesSnapshot {
+        guard let hasPreferences = json["hasPreferences"] as? Bool,
+              hasPreferences,
+              let prefsObj = json["preferences"] as? [String: Any],
+              JSONSerialization.isValidJSONObject(prefsObj),
+              let prefsData = try? JSONSerialization.data(withJSONObject: prefsObj),
+              let snapshot = try? JSONDecoder().decode(CloudPreferencesSnapshot.self, from: prefsData),
               snapshot.isValid else {
             throw Self.invalidResponseError
         }
