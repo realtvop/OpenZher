@@ -12,6 +12,7 @@ final class WatchStorage {
     private static let projectCodeKey = "openzher_watch_project_code"
     private static let cookiesKey = "openzher_watch_cookies"
     private static let favoriteKeyPrefix = "openzher_watch_favorites_"
+    private static let encryptInfoKeyPrefix = "openzher_watch_encrypt_info_"
     private static let lastHandledPushTimestampKey = "openzher_watch_last_handled_push_ts"
 
     private let defaults: UserDefaults
@@ -134,6 +135,31 @@ final class WatchStorage {
         defaults.set(data, forKey: Self.cookiesKey)
     }
 
+    func loadEncryptInfo(projectCode: String) -> String? {
+        guard !projectCode.isEmpty else { return nil }
+        guard let value = defaults.string(forKey: Self.encryptInfoKeyPrefix + projectCode),
+              !value.isEmpty else {
+            return nil
+        }
+        return value
+    }
+
+    func saveEncryptInfo(_ encryptInfo: String, projectCode: String) {
+        guard !projectCode.isEmpty else { return }
+        let key = Self.encryptInfoKeyPrefix + projectCode
+        if encryptInfo.isEmpty {
+            defaults.removeObject(forKey: key)
+        } else {
+            defaults.set(encryptInfo, forKey: key)
+        }
+    }
+
+    func clearAllEncryptInfo() {
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(Self.encryptInfoKeyPrefix) {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
     func loadLastHandledPushTimestamp() -> Int64 {
         guard let number = defaults.object(forKey: Self.lastHandledPushTimestampKey) as? NSNumber else {
             return 0
@@ -154,6 +180,7 @@ final class WatchStorage {
         if let previousUserId, previousUserId != snapshot.token.userID {
             clearDashboard()
             clearPreferences()
+            clearAllEncryptInfo()
             defaults.removeObject(forKey: Self.streetCodeKey)
             defaults.removeObject(forKey: Self.projectCodeKey)
         }
@@ -172,7 +199,8 @@ final class WatchStorage {
         defaults.removeObject(forKey: Self.streetCodeKey)
         defaults.removeObject(forKey: Self.projectCodeKey)
         defaults.removeObject(forKey: Self.cookiesKey)
-        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(Self.favoriteKeyPrefix) {
+        for key in defaults.dictionaryRepresentation().keys
+        where key.hasPrefix(Self.favoriteKeyPrefix) || key.hasPrefix(Self.encryptInfoKeyPrefix) {
             defaults.removeObject(forKey: key)
         }
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)

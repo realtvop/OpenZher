@@ -348,6 +348,30 @@ final class ZhuzherApiClient {
         return list.map(WrDeviceDTO.init(json:)).filter { !$0.devId.isEmpty }
     }
 
+    /// §5.3 获取 VK 蓝牙门禁加密通行信息：`POST /p/chaos/spass/api/open/v2/generate/info`。
+    func fetchGenerateInfo(
+        projectCode: String,
+        houseCode: String
+    ) async throws -> OpenInfoDTO {
+        guard let url = URL(string: "\(Self.chaosBaseUrl)/spass/api/open/v2/generate/info") else {
+            throw ZhuzherApiError(code: -1, message: "无效请求地址")
+        }
+        let bodyStr = Self.buildJsonObject([
+            ("projectCode", projectCode),
+            ("houseCode", houseCode)
+        ])
+        let result = try await performRequest(
+            url: url,
+            method: "POST",
+            body: Data(bodyStr.utf8),
+            overrideProjectCode: projectCode
+        )
+        guard let dict = result as? [String: Any] else {
+            throw ZhuzherApiError(code: -1, message: "获取加密通行信息失败")
+        }
+        return OpenInfoDTO(json: dict)
+    }
+
     // MARK: - Remote Door Open APIs
 
     func openEasygoRemote(deviceCode: String) async throws {

@@ -31,6 +31,7 @@ final class WatchAppViewModel: ObservableObject {
     @Published var isPhoneReachable: Bool = false
     @Published var pairingError: String?
     @Published var isSyncing: Bool = false
+    @Published var isBleScanning: Bool = false
     @Published var openingDeviceKey: String?
     @Published var lastOpenedDeviceKey: String?
     @Published var statusBanner: WatchStatusBanner?
@@ -38,21 +39,29 @@ final class WatchAppViewModel: ObservableObject {
     private let storage: WatchStorage
     private let cloudSyncClient: CloudSyncClient
     private let apiClient: ZhuzherApiClient
+    private let bleService: BleDoorService
     private let watchConnectivityReceiver: WatchConnectivityReceiver
+
+    /// 按收藏与 quickOrder 排好序的基础门禁列表（不含临时蓝牙匹配状态），用于蓝牙状态变化时稳定重排。
+    private var baseDevices: [AccessDevice] = []
     private var cancellables: Set<AnyCancellable> = []
     private var bannerDismissTask: Task<Void, Never>?
+    private var bleScanTask: Task<Void, Never>?
     private var dashboardRequestId: Int = 0
 
     init(
         storage: WatchStorage = WatchStorage(),
         cloudSyncClient: CloudSyncClient = CloudSyncClient(),
+        bleService: BleDoorService = BleDoorService(),
         watchConnectivityReceiver: WatchConnectivityReceiver = WatchConnectivityReceiver()
     ) {
         self.storage = storage
         self.cloudSyncClient = cloudSyncClient
         self.apiClient = ZhuzherApiClient(storage: storage)
+        self.bleService = bleService
         self.watchConnectivityReceiver = watchConnectivityReceiver
 
+        setupBleObservers()
         restoreLocalStateImmediately()
         setupWatchConnectivity()
         if isPaired {
@@ -84,6 +93,55 @@ final class WatchAppViewModel: ObservableObject {
         return session?.mobile ?? ""
     }
 
+    // MARK: - BLE Scanning & Matching
+
+    private func setupBleObservers() {
+        bleService.$isScanning
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] scanning in
+                self?.isBleScanning = scanning
+            }
+            .store(in: &cancellables)
+
+        bleService.$discoveredPeripherals
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.refreshBleMatchesOnDevices()
+            }
+            .store(in: &cancellables)
+    }
+
+    func startBleScan(clearPrevious: Bool = false) {
+        guard isPaired else { return }
+        bleScanTask?.cancel()
+        bleScanTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.bleService.startScan(
+                timeout: BleDoorService.defaultScanTimeout,
+                clearPrevious: clearPrevious
+            )
+        }
+    }
+
+    func stopBleScan() {
+        bleScanTask?.cancel()
+        bleScanTask = nil
+        bleService.stopScan()
+    }
+
+    private func refreshBleMatchesOnDevices() {
+        guard !baseDevices.isEmpty else {
+            if !devices.isEmpty {
+                devices = []
+            }
+            return
+        }
+        let updated = Self.attachBleMatchesAndSort(baseDevices, bleService: bleService)
+        if updated != devices {
+            devices = updated
+        }
+    }
+
     // MARK: - Cold Start Restore
 
     private func restoreLocalStateImmediately() {
@@ -106,7 +164,12 @@ final class WatchAppViewModel: ObservableObject {
             self.userDisplayName = cached.userDisplayName.isEmpty ? self.userDisplayName : cached.userDisplayName
             let favorites = storage.loadFavoriteKeys(projectCode: cached.currentHouse.projectCode)
             let quickOrder = storage.loadQuickDeviceOrder(projectCode: cached.currentHouse.projectCode)
-            self.devices = Self.applyFavoritesAndSort(cached.devices, favoriteKeys: favorites, quickOrder: quickOrder)
+            self.baseDevices = Self.applyFavoritesAndSort(
+                cached.devices,
+                favoriteKeys: favorites,
+                quickOrder: quickOrder
+            )
+            self.devices = Self.attachBleMatchesAndSort(self.baseDevices, bleService: bleService)
         }
     }
 
@@ -234,6 +297,7 @@ final class WatchAppViewModel: ObservableObject {
                 showBanner(isSuccess: true, message: "配对成功", isInfo: true)
                 await syncCloudPreferences(force: true)
                 await refreshDashboard(selectedHouse: nil, silent: false)
+                startBleScan(clearPrevious: false)
             }
         } catch {
             pairingError = error.localizedDescription
@@ -289,16 +353,21 @@ final class WatchAppViewModel: ObservableObject {
     }
 
     private func reapplySyncedPreferencesToDevices() {
-        guard let activeHouse = currentHouse, !devices.isEmpty else { return }
+        guard let activeHouse = currentHouse, !baseDevices.isEmpty else { return }
         let favorites = storage.loadFavoriteKeys(projectCode: activeHouse.projectCode)
         let quickOrder = storage.loadQuickDeviceOrder(projectCode: activeHouse.projectCode)
-        let updated = Self.applyFavoritesAndSort(devices, favoriteKeys: favorites, quickOrder: quickOrder)
-        self.devices = updated
+        let updatedBase = Self.applyFavoritesAndSort(
+            baseDevices,
+            favoriteKeys: favorites,
+            quickOrder: quickOrder
+        )
+        self.baseDevices = updatedBase
+        self.devices = Self.attachBleMatchesAndSort(updatedBase, bleService: bleService)
         let dashboard = CachedWatchDashboard(
             currentHouse: activeHouse,
             mainHouse: mainHouse,
             houses: houses,
-            devices: updated,
+            devices: updatedBase,
             userMobile: userMobile,
             userDisplayName: userDisplayName,
             updatedAt: Date()
@@ -521,12 +590,13 @@ final class WatchAppViewModel: ObservableObject {
 
             let quickOrder = storage.loadQuickDeviceOrder(projectCode: activeHouse.projectCode)
             let mergedDevices = deduplicatedOrder.compactMap { deduplicatedMap[$0] }
-            let sortedDevices = Self.applyFavoritesAndSort(mergedDevices, favoriteKeys: favoriteKeys, quickOrder: quickOrder)
+            let sortedBase = Self.applyFavoritesAndSort(mergedDevices, favoriteKeys: favoriteKeys, quickOrder: quickOrder)
 
             self.mainHouse = resolvedMainHouse
             self.currentHouse = activeHouse
             self.houses = finalHouses
-            self.devices = sortedDevices
+            self.baseDevices = sortedBase
+            self.devices = Self.attachBleMatchesAndSort(sortedBase, bleService: bleService)
             self.userMobile = resolvedMobile
             self.userDisplayName = resolvedDisplayName
 
@@ -534,12 +604,25 @@ final class WatchAppViewModel: ObservableObject {
                 currentHouse: activeHouse,
                 mainHouse: resolvedMainHouse,
                 houses: finalHouses,
-                devices: sortedDevices,
+                devices: sortedBase,
                 userMobile: resolvedMobile,
                 userDisplayName: resolvedDisplayName,
                 updatedAt: Date()
             )
             storage.saveDashboard(dashboard)
+
+            // 后台静默拉取 encryptInfo 供 VK* 蓝牙门禁离线开门使用（失败不影响门禁列表）
+            if !activeHouse.projectCode.isEmpty && !activeHouse.houseCode.isEmpty {
+                let targetProjectCode = activeHouse.projectCode
+                let targetHouseCode = activeHouse.houseCode
+                Task { @MainActor [weak self] in
+                    await self?.refreshEncryptInfoSilently(
+                        projectCode: targetProjectCode,
+                        houseCode: targetHouseCode
+                    )
+                }
+            }
+
             return true
         } catch {
             if !silent {
@@ -547,6 +630,20 @@ final class WatchAppViewModel: ObservableObject {
                 WKInterfaceDevice.current().play(.failure)
             }
             return false
+        }
+    }
+
+    private func refreshEncryptInfoSilently(projectCode: String, houseCode: String) async {
+        guard isPaired, !projectCode.isEmpty, !houseCode.isEmpty else { return }
+        guard let openInfo = try? await apiClient.fetchGenerateInfo(
+            projectCode: projectCode,
+            houseCode: houseCode
+        ) else {
+            return
+        }
+        let encryptInfo = openInfo.computeEncryptInfo()
+        if !encryptInfo.isEmpty {
+            storage.saveEncryptInfo(encryptInfo, projectCode: projectCode)
         }
     }
 
@@ -560,75 +657,310 @@ final class WatchAppViewModel: ObservableObject {
         await refreshDashboard(selectedHouse: house, silent: false)
     }
 
-    // MARK: - Remote Door Open
+    // MARK: - Door Open (Remote / BLE / Dual-Channel Race)
 
-    func openDoor(_ device: AccessDevice) async {
+    func openDoor(_ device: AccessDevice, preferredChannel: OpenChannel? = nil) async {
         guard openingDeviceKey == nil else { return }
-
-        if !device.supportsRemote {
-            showBanner(
-                isSuccess: false,
-                message: "该门禁仅支持蓝牙开门，手表蓝牙功能将在后续版本支持"
-            )
-            WKInterfaceDevice.current().play(.failure)
-            return
-        }
 
         openingDeviceKey = device.uniqueKey
         defer { openingDeviceKey = nil }
 
-        do {
-            try await executeRemoteOpen(for: device)
+        let result = await dispatchOpenDoor(device, preferredChannel: preferredChannel)
+        if result.isSuccess {
             lastOpenedDeviceKey = device.uniqueKey
             WKInterfaceDevice.current().play(.success)
-            showBanner(isSuccess: true, message: "「\(device.name)」开门成功")
-        } catch let apiError as ZhuzherApiError where apiError.isSessionExpired {
-            // 遇到 401/会话过期时，尝试从 Worker 同步/刷新一次会话后再重试
-            let recovered = await syncCloudSessionAndRefreshIfNeeded(force: true, silent: true)
-            if recovered, let activeSession = session, !activeSession.token.isExpired {
-                do {
-                    try await executeRemoteOpen(for: device)
-                    lastOpenedDeviceKey = device.uniqueKey
-                    WKInterfaceDevice.current().play(.success)
-                    showBanner(isSuccess: true, message: "「\(device.name)」开门成功")
-                    return
-                } catch {
-                    WKInterfaceDevice.current().play(.failure)
-                    showBanner(isSuccess: false, message: error.localizedDescription)
-                    return
-                }
-            }
+            showBanner(isSuccess: true, message: result.message)
+        } else {
             WKInterfaceDevice.current().play(.failure)
-            showBanner(isSuccess: false, message: "会话已过期，请在手机 App 重新同步")
-        } catch {
-            WKInterfaceDevice.current().play(.failure)
-            showBanner(isSuccess: false, message: error.localizedDescription)
+            showBanner(isSuccess: false, message: result.message)
         }
     }
 
-    private func executeRemoteOpen(for device: AccessDevice) async throws {
+    private func dispatchOpenDoor(
+        _ device: AccessDevice,
+        preferredChannel: OpenChannel?
+    ) async -> OpenDoorResult {
         switch device.vendor {
-        case .easygo:
-            try await apiClient.openEasygoRemote(deviceCode: device.code)
+        case .yunding:
+            return await openYundingRemote(device)
 
-        case .wanrui:
-            let mobile = displayUserMobile
-            guard !mobile.isEmpty else {
-                throw ZhuzherApiError(code: -1, message: "缺少手机号，请先同步门禁信息")
+        case .easygo:
+            if preferredChannel == .remote || (device.supportsRemote && !device.supportsBluetooth) {
+                return await openEasygoRemote(device)
             }
-            let buildingCode = device.buildingCode ?? currentHouse?.buildingCode ?? ""
-            let propertyCode = device.houseCode ?? currentHouse?.houseCode ?? ""
-            let projectCode = device.projectCode ?? currentHouse?.projectCode ?? ""
-            try await apiClient.openWanruiRemote(
-                userName: mobile,
-                devId: device.code,
-                buildingCode: buildingCode,
-                propertyCode: propertyCode,
-                projectCode: projectCode
+            if preferredChannel == .bluetooth || (device.supportsBluetooth && !device.supportsRemote) {
+                return await openEasygoBle(device)
+            }
+            if device.supportsRemote && device.supportsBluetooth {
+                return await raceChannels(
+                    remote: { [weak self] in
+                        guard let self else {
+                            return OpenDoorResult(isSuccess: false, channel: .remote, message: "远程开门已取消")
+                        }
+                        return await self.openEasygoRemote(device)
+                    },
+                    ble: { [weak self] in
+                        guard let self else {
+                            return OpenDoorResult(isSuccess: false, channel: .bluetooth, message: "蓝牙开门已取消")
+                        }
+                        return await self.openEasygoBle(device)
+                    }
+                )
+            }
+            return OpenDoorResult(
+                isSuccess: false,
+                channel: .remote,
+                message: "配置异常，网络蓝牙双通道已关闭",
+                errorCode: 40004
             )
 
-        case .yunding:
-            try await apiClient.openYundingRemote(uuid: device.code)
+        case .wanrui:
+            let openType = device.wrOpenType ?? "3"
+            let broadcastAll = openType == "4"
+            if preferredChannel == .bluetooth || openType == "1" || openType == "4" {
+                return await openWanruiBle(device, broadcastAll: broadcastAll)
+            }
+            if preferredChannel == .remote || openType == "2" {
+                return await openWanruiRemote(device)
+            }
+            return await raceChannels(
+                remote: { [weak self] in
+                    guard let self else {
+                        return OpenDoorResult(isSuccess: false, channel: .remote, message: "远程开门已取消")
+                    }
+                    return await self.openWanruiRemote(device)
+                },
+                ble: { [weak self] in
+                    guard let self else {
+                        return OpenDoorResult(isSuccess: false, channel: .bluetooth, message: "蓝牙开门已取消")
+                    }
+                    return await self.openWanruiBle(device, broadcastAll: false)
+                }
+            )
+        }
+    }
+
+    private func openYundingRemote(_ device: AccessDevice) async -> OpenDoorResult {
+        do {
+            try await executeWithSessionRecovery {
+                try await self.apiClient.openYundingRemote(uuid: device.code)
+            }
+            return OpenDoorResult(
+                isSuccess: true,
+                channel: .remote,
+                message: "「\(device.name)」云丁远程开门成功"
+            )
+        } catch {
+            return OpenDoorResult(
+                isSuccess: false,
+                channel: .remote,
+                message: "云丁开门失败：\(error.localizedDescription)",
+                errorCode: 40006
+            )
+        }
+    }
+
+    private func openEasygoRemote(_ device: AccessDevice) async -> OpenDoorResult {
+        do {
+            try await executeWithSessionRecovery {
+                try await self.apiClient.openEasygoRemote(deviceCode: device.code)
+            }
+            return OpenDoorResult(
+                isSuccess: true,
+                channel: .remote,
+                message: "「\(device.name)」远程开门成功"
+            )
+        } catch {
+            return OpenDoorResult(
+                isSuccess: false,
+                channel: .remote,
+                message: "远程开门失败：\(error.localizedDescription)",
+                errorCode: 40005
+            )
+        }
+    }
+
+    private func openEasygoBle(_ device: AccessDevice) async -> OpenDoorResult {
+        do {
+            let projectCode = device.projectCode ?? currentHouse?.projectCode ?? ""
+            let buildingCode = device.buildingCode ?? currentHouse?.buildingCode ?? ""
+            let propertyCode = device.houseCode ?? currentHouse?.houseCode ?? ""
+            let account = displayUserMobile
+
+            var encryptInfo = storage.loadEncryptInfo(projectCode: projectCode) ?? ""
+            if encryptInfo.isEmpty && !projectCode.isEmpty && !propertyCode.isEmpty {
+                if let info = try? await apiClient.fetchGenerateInfo(
+                    projectCode: projectCode,
+                    houseCode: propertyCode
+                ) {
+                    let computed = info.computeEncryptInfo()
+                    if !computed.isEmpty {
+                        encryptInfo = computed
+                        storage.saveEncryptInfo(computed, projectCode: projectCode)
+                    }
+                }
+            }
+
+            let msg = try await bleService.openDoorByBle(
+                devId: device.code,
+                projectCode: projectCode,
+                buildingCode: buildingCode,
+                propertyCode: propertyCode,
+                account: account,
+                encryptInfo: encryptInfo
+            )
+            return OpenDoorResult(
+                isSuccess: true,
+                channel: .bluetooth,
+                message: "「\(device.name)」\(msg)"
+            )
+        } catch let bleError as BleDoorError {
+            return OpenDoorResult(
+                isSuccess: false,
+                channel: .bluetooth,
+                message: bleError.localizedDescription,
+                errorCode: bleError.code
+            )
+        } catch {
+            return OpenDoorResult(
+                isSuccess: false,
+                channel: .bluetooth,
+                message: error.localizedDescription,
+                errorCode: 30004
+            )
+        }
+    }
+
+    private func openWanruiRemote(_ device: AccessDevice) async -> OpenDoorResult {
+        let mobile = displayUserMobile
+        guard !mobile.isEmpty else {
+            return OpenDoorResult(
+                isSuccess: false,
+                channel: .remote,
+                message: "缺少手机号，请先同步门禁信息",
+                errorCode: 40003
+            )
+        }
+        let buildingCode = device.buildingCode ?? currentHouse?.buildingCode ?? ""
+        let propertyCode = device.houseCode ?? currentHouse?.houseCode ?? ""
+        let projectCode = device.projectCode ?? currentHouse?.projectCode ?? ""
+
+        do {
+            try await executeWithSessionRecovery {
+                try await self.apiClient.openWanruiRemote(
+                    userName: mobile,
+                    devId: device.code,
+                    buildingCode: buildingCode,
+                    propertyCode: propertyCode,
+                    projectCode: projectCode
+                )
+            }
+            return OpenDoorResult(
+                isSuccess: true,
+                channel: .remote,
+                message: "「\(device.name)」万睿远程开门成功"
+            )
+        } catch {
+            return OpenDoorResult(
+                isSuccess: false,
+                channel: .remote,
+                message: "万睿远程开门异常：\(error.localizedDescription)",
+                errorCode: 40003
+            )
+        }
+    }
+
+    private func openWanruiBle(_ device: AccessDevice, broadcastAll: Bool) async -> OpenDoorResult {
+        do {
+            let projectCode = device.projectCode ?? currentHouse?.projectCode ?? ""
+            let buildingCode = device.buildingCode ?? currentHouse?.buildingCode ?? ""
+            let propertyCode = device.houseCode ?? currentHouse?.houseCode ?? ""
+            let account = displayUserMobile
+
+            let msg = try await bleService.openDoorByBle(
+                devId: device.code,
+                projectCode: projectCode,
+                buildingCode: buildingCode,
+                propertyCode: propertyCode,
+                account: account,
+                devicePwd: device.wrDevPwd,
+                broadcastOpenAll: broadcastAll
+            )
+            return OpenDoorResult(
+                isSuccess: true,
+                channel: .bluetooth,
+                message: "「\(device.name)」\(msg)"
+            )
+        } catch let bleError as BleDoorError {
+            return OpenDoorResult(
+                isSuccess: false,
+                channel: .bluetooth,
+                message: bleError.localizedDescription,
+                errorCode: bleError.code
+            )
+        } catch {
+            return OpenDoorResult(
+                isSuccess: false,
+                channel: .bluetooth,
+                message: error.localizedDescription,
+                errorCode: 30004
+            )
+        }
+    }
+
+    /// §4.2 远程 + 蓝牙并发竞速：先成功者立即胜出并取消另一通道；若一方先失败则等待另一方，均失败返回合并错误。
+    private func raceChannels(
+        remote: @escaping @MainActor () async -> OpenDoorResult,
+        ble: @escaping @MainActor () async -> OpenDoorResult
+    ) async -> OpenDoorResult {
+        await withTaskGroup(of: OpenDoorResult.self) { group in
+            group.addTask {
+                await remote()
+            }
+            group.addTask {
+                await ble()
+            }
+
+            var firstFailure: OpenDoorResult?
+            while let result = await group.next() {
+                if result.isSuccess {
+                    group.cancelAll()
+                    return result
+                }
+                if firstFailure == nil {
+                    firstFailure = result
+                } else {
+                    return OpenDoorResult(
+                        isSuccess: false,
+                        channel: .dualRace,
+                        message: "\(firstFailure!.message)；\(result.message)",
+                        errorCode: 40007
+                    )
+                }
+            }
+
+            return firstFailure ?? OpenDoorResult(
+                isSuccess: false,
+                channel: .dualRace,
+                message: "双通道开门失败",
+                errorCode: 40007
+            )
+        }
+    }
+
+    /// 遇到 401/403 会话过期时，自动向 Worker 同步/刷新一次会话并重试。
+    private func executeWithSessionRecovery(
+        _ operation: () async throws -> Void
+    ) async throws {
+        do {
+            try await operation()
+        } catch let apiError as ZhuzherApiError where apiError.isSessionExpired {
+            let recovered = await syncCloudSessionAndRefreshIfNeeded(force: true, silent: true)
+            if recovered, let activeSession = session, !activeSession.token.isExpired {
+                try await operation()
+                return
+            }
+            throw ZhuzherApiError(code: 401, message: "会话已过期，请在手机 App 重新同步")
         }
     }
 
@@ -636,6 +968,7 @@ final class WatchAppViewModel: ObservableObject {
 
     func unpairLocal() {
         bannerDismissTask?.cancel()
+        stopBleScan()
         storage.clearLocalPairing()
         apiClient.reloadCookiesFromStorage()
 
@@ -645,6 +978,7 @@ final class WatchAppViewModel: ObservableObject {
         currentHouse = nil
         mainHouse = nil
         houses = []
+        baseDevices = []
         devices = []
         userMobile = ""
         userDisplayName = ""
@@ -709,6 +1043,7 @@ final class WatchAppViewModel: ObservableObject {
         var others: [AccessDevice] = []
         for var item in list {
             item.isFavorite = favoriteKeys.contains(item.uniqueKey)
+            item.matchedBlePeripheral = nil
             if item.isFavorite {
                 favorites.append(item)
             } else {
@@ -727,5 +1062,40 @@ final class WatchAppViewModel: ObservableObject {
             }
         }
         return favorites + others
+    }
+
+    /// 绑定当前蓝牙匹配结果，并将 `isBleNearby` 门禁稳定浮到各自列表前排（保留收藏与 quickOrder 的相对顺序）。
+    private static func attachBleMatchesAndSort(
+        _ baseList: [AccessDevice],
+        bleService: BleDoorService
+    ) -> [AccessDevice] {
+        var nearbyFavorites: [AccessDevice] = []
+        var nearbyOthers: [AccessDevice] = []
+        var regularFavorites: [AccessDevice] = []
+        var regularOthers: [AccessDevice] = []
+
+        for var device in baseList {
+            if device.supportsBluetooth {
+                device.matchedBlePeripheral = bleService.findBestMatchForDevice(device.code)
+            } else {
+                device.matchedBlePeripheral = nil
+            }
+
+            if device.isBleNearby {
+                if device.isFavorite {
+                    nearbyFavorites.append(device)
+                } else {
+                    nearbyOthers.append(device)
+                }
+            } else {
+                if device.isFavorite {
+                    regularFavorites.append(device)
+                } else {
+                    regularOthers.append(device)
+                }
+            }
+        }
+
+        return nearbyFavorites + nearbyOthers + regularFavorites + regularOthers
     }
 }

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DoorListView: View {
     @ObservedObject var viewModel: WatchAppViewModel
+    @Environment(\.scenePhase) private var scenePhase
     @State private var selectedPage: Int = 0
 
     private static let brandAccent = Color(red: 0.42, green: 0.84, blue: 0.63)
@@ -47,6 +48,20 @@ struct DoorListView: View {
                         Image(systemName: "gearshape")
                     }
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        viewModel.startBleScan(clearPrevious: true)
+                    } label: {
+                        if viewModel.isBleScanning {
+                            ProgressView()
+                                .tint(Self.brandAccent)
+                        } else {
+                            Image(systemName: "dot.radiowaves.left.and.right")
+                                .foregroundStyle(Self.brandAccent)
+                        }
+                    }
+                    .disabled(viewModel.openingDeviceKey != nil)
+                }
             }
             .overlay(alignment: .bottom) {
                 if let banner = viewModel.statusBanner {
@@ -57,6 +72,25 @@ struct DoorListView: View {
                 }
             }
             .animation(.easeInOut(duration: 0.2), value: viewModel.statusBanner)
+            .onAppear {
+                if scenePhase == .active && viewModel.isPaired {
+                    viewModel.startBleScan(clearPrevious: false)
+                }
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase == .active && viewModel.isPaired {
+                    viewModel.startBleScan(clearPrevious: false)
+                } else {
+                    viewModel.stopBleScan()
+                }
+            }
+            .onChange(of: viewModel.isPaired) { _, paired in
+                if paired && scenePhase == .active {
+                    viewModel.startBleScan(clearPrevious: false)
+                } else if !paired {
+                    viewModel.stopBleScan()
+                }
+            }
             .onChange(of: hasFavorites) { _, newValue in
                 if !newValue {
                     selectedPage = 0
@@ -106,6 +140,7 @@ struct DoorListView: View {
     private func doorRow(for device: AccessDevice, showFavoriteIcon: Bool) -> some View {
         let isOpening = viewModel.openingDeviceKey == device.uniqueKey
         let isRecentSuccess = viewModel.lastOpenedDeviceKey == device.uniqueKey
+        let canOpen = device.supportsRemote || device.supportsBluetooth
 
         Button {
             Task {
@@ -118,7 +153,7 @@ struct DoorListView: View {
                         .font(.body)
                         .fontWeight(.medium)
                         .lineLimit(1)
-                        .foregroundStyle(device.supportsRemote ? .primary : .secondary)
+                        .foregroundStyle(canOpen ? .primary : .secondary)
 
                     HStack(spacing: 6) {
                         if device.isFavorite && showFavoriteIcon {
@@ -127,20 +162,34 @@ struct DoorListView: View {
                                 .foregroundStyle(Self.brandAccent)
                         }
 
-                        if !device.isOnline {
-                            Image(systemName: "icloud.slash")
-                                .font(.caption2)
-                                .foregroundStyle(.red)
-                        } else if device.supportsRemote {
-                            Image(systemName: "wifi")
+                        if device.isBleNearby {
+                            HStack(spacing: 2) {
+                                Image(systemName: "dot.radiowaves.left.and.right")
+                                    .font(.caption2)
+                                Text("附近")
+                                    .font(.caption2)
+                            }
+                            .foregroundStyle(Self.brandAccent)
+                        } else if device.supportsBluetooth {
+                            Image(systemName: "dot.radiowaves.left.and.right")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
 
-                        if !device.supportsRemote {
-                            Text("仅蓝牙")
+                        if device.supportsRemote {
+                            if !device.isOnline {
+                                Image(systemName: "icloud.slash")
+                                    .font(.caption2)
+                                    .foregroundStyle(.red)
+                            } else {
+                                Image(systemName: "wifi")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        } else if device.supportsBluetooth && !device.isBleNearby {
+                            Text("蓝牙")
                                 .font(.caption2)
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }

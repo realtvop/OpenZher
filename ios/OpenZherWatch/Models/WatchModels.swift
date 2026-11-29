@@ -421,6 +421,91 @@ struct HouseInfo: Codable, Equatable, Identifiable {
     }
 }
 
+struct DiscoveredBlePeripheral: Equatable, Codable, Identifiable {
+    var id: UUID { remoteId }
+    var remoteId: UUID
+    var advertisedName: String
+    var rssi: Int
+    var seenAt: Date
+
+    init(
+        remoteId: UUID,
+        advertisedName: String,
+        rssi: Int,
+        seenAt: Date = Date()
+    ) {
+        self.remoteId = remoteId
+        self.advertisedName = advertisedName
+        self.rssi = rssi
+        self.seenAt = seenAt
+    }
+}
+
+struct OpenInfoDTO: Codable, Equatable {
+    var enclosureStr: String
+    var expireTime: String
+    var host: String
+    var ryxHouseCode: String
+    var ryxUserId: String
+    var salt: String
+    var version: String
+    var userType: String
+
+    init(
+        enclosureStr: String,
+        expireTime: String,
+        host: String,
+        ryxHouseCode: String,
+        ryxUserId: String,
+        salt: String,
+        version: String,
+        userType: String
+    ) {
+        self.enclosureStr = enclosureStr
+        self.expireTime = expireTime
+        self.host = host
+        self.ryxHouseCode = ryxHouseCode
+        self.ryxUserId = ryxUserId
+        self.salt = salt
+        self.version = version
+        self.userType = userType
+    }
+
+    init(json: [String: Any]) {
+        enclosureStr = Self.stringValue(json["enclosureStr"])
+        let primaryExpire = Self.stringValue(json["expireTime"])
+        expireTime = !primaryExpire.isEmpty ? primaryExpire : Self.stringValue(json["expireDate"])
+        host = Self.stringValue(json["host"])
+        ryxHouseCode = Self.stringValue(json["ryxHouseCode"])
+        ryxUserId = Self.stringValue(json["ryxUserId"])
+        salt = Self.stringValue(json["salt"])
+        version = Self.stringValue(json["version"])
+        userType = Self.stringValue(json["userType"])
+    }
+
+    func computeEncryptInfo() -> String {
+        ZhuzherCrypto.generateEncryptInfo(
+            userType: userType,
+            ryxUserId: ryxUserId,
+            enclosureStr: enclosureStr,
+            expireTime: expireTime,
+            version: version,
+            salt: salt
+        )
+    }
+
+    private static func stringValue(_ raw: Any?) -> String {
+        guard let raw, !(raw is NSNull) else { return "" }
+        return "\(raw)"
+    }
+}
+
+enum OpenChannel: String, Codable, Equatable {
+    case remote
+    case bluetooth
+    case dualRace
+}
+
 enum DeviceVendorType: String, Codable {
     case easygo
     case wanrui
@@ -445,6 +530,26 @@ struct AccessDevice: Codable, Equatable, Identifiable {
     var wrOpenType: String?
     var wrDevPwd: String?
     var isFavorite: Bool
+    var matchedBlePeripheral: DiscoveredBlePeripheral? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case uniqueKey
+        case deviceId
+        case code
+        case name
+        case deviceType
+        case deviceModel
+        case vendor
+        case supportsBluetooth
+        case supportsRemote
+        case isOnline
+        case houseCode
+        case buildingCode
+        case projectCode
+        case wrOpenType
+        case wrDevPwd
+        case isFavorite
+    }
 
     init(
         uniqueKey: String,
@@ -462,7 +567,8 @@ struct AccessDevice: Codable, Equatable, Identifiable {
         projectCode: String? = nil,
         wrOpenType: String? = nil,
         wrDevPwd: String? = nil,
-        isFavorite: Bool = false
+        isFavorite: Bool = false,
+        matchedBlePeripheral: DiscoveredBlePeripheral? = nil
     ) {
         self.uniqueKey = uniqueKey
         self.deviceId = deviceId
@@ -480,6 +586,11 @@ struct AccessDevice: Codable, Equatable, Identifiable {
         self.wrOpenType = wrOpenType
         self.wrDevPwd = wrDevPwd
         self.isFavorite = isFavorite
+        self.matchedBlePeripheral = matchedBlePeripheral
+    }
+
+    var isBleNearby: Bool {
+        matchedBlePeripheral != nil
     }
 
     var vendorLabel: String {
@@ -496,11 +607,18 @@ struct AccessDevice: Codable, Equatable, Identifiable {
 
 struct OpenDoorResult: Equatable {
     var isSuccess: Bool
+    var channel: OpenChannel?
     var message: String
     var errorCode: Int?
 
-    init(isSuccess: Bool, message: String, errorCode: Int? = nil) {
+    init(
+        isSuccess: Bool,
+        channel: OpenChannel? = nil,
+        message: String,
+        errorCode: Int? = nil
+    ) {
         self.isSuccess = isSuccess
+        self.channel = channel
         self.message = message
         self.errorCode = errorCode
     }
