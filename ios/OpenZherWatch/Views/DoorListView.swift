@@ -10,6 +10,16 @@ struct DoorListView: View {
         !viewModel.favoriteDevices.isEmpty
     }
 
+    private var pageTitle: String {
+        if viewModel.devices.isEmpty {
+            return "开这儿"
+        }
+        if hasFavorites && selectedPage == 0 {
+            return "常用门禁"
+        }
+        return "全部门禁"
+    }
+
     var body: some View {
         NavigationStack {
             Group {
@@ -28,14 +38,13 @@ struct DoorListView: View {
                     allDoorsPage
                 }
             }
-            .navigationTitle("开这儿")
+            .navigationTitle(Text(pageTitle).foregroundColor(.white))
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .topBarLeading) {
                     NavigationLink {
                         SettingsView(viewModel: viewModel)
                     } label: {
                         Image(systemName: "gearshape")
-                            .foregroundStyle(.white)
                     }
                 }
             }
@@ -60,20 +69,16 @@ struct DoorListView: View {
 
     private var favoritesPage: some View {
         List {
-            Section("常用门禁") {
-                ForEach(viewModel.favoriteDevices) { device in
-                    doorRow(for: device, showFavoriteIcon: false)
-                }
+            ForEach(viewModel.favoriteDevices) { device in
+                doorRow(for: device, showFavoriteIcon: false)
             }
         }
     }
 
     private var allDoorsPage: some View {
         List {
-            Section("全部门禁 (\(viewModel.devices.count))") {
-                ForEach(viewModel.devices) { device in
-                    doorRow(for: device, showFavoriteIcon: true)
-                }
+            ForEach(viewModel.devices) { device in
+                doorRow(for: device, showFavoriteIcon: true)
             }
         }
     }

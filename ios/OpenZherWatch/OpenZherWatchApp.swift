@@ -6,14 +6,11 @@ struct OpenZherWatchApp: App {
 
     var body: some Scene {
         WindowGroup {
-            Group {
-                if viewModel.isPaired {
-                    DoorListView(viewModel: viewModel)
-                } else {
-                    PairingView(viewModel: viewModel)
-                }
+            if viewModel.isPaired {
+                DoorListView(viewModel: viewModel)
+            } else {
+                PairingView(viewModel: viewModel)
             }
-            .tint(.white)
         }
     }
 }
