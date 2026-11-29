@@ -3,7 +3,8 @@ import { timingSafeEqual } from 'node:crypto';
 import { test } from 'node:test';
 
 import { createWorkerHandler } from '../src/index.ts';
-import type { Env, FetchImpl, Session } from '../src/types.ts';
+import { PREFERENCES_KEY } from '../src/schema.ts';
+import type { Env, FetchImpl, Preferences, Session } from '../src/types.ts';
 
 // Cloudflare adds this method to Web Crypto. Node supplies the same primitive
 // through node:crypto, so tests exercise the production authentication path.
@@ -38,36 +39,70 @@ const SESSION: Session = {
   nickname: '昵称',
 };
 
+const PREFERENCES: Preferences = {
+  schemaVersion: 1,
+  version: 1,
+  updatedAt: NOW - 100,
+  favoriteDevicesByProject: { 'PROJECT-1': ['easygo:NORTH'] },
+  quickDeviceOrderByProject: { 'PROJECT-1': ['easygo:NORTH', 'easygo:SOUTH'] },
+  doorLocations: {
+    'easygo:NORTH': {
+      deviceKey: 'easygo:NORTH',
+      deviceName: '北门',
+      latitude: 25,
+      longitude: 121,
+      accuracyMeters: 5,
+      savedAt: '2026-11-29T00:00:00.000Z',
+    },
+  },
+  disabledDoorLocationKeys: ['easygo:SOUTH'],
+};
+
 class MemoryKV {
   value: Session | null;
+  preferences: Preferences | null;
   readonly operations: string[] = [];
 
-  constructor(initial: Session | null) {
+  constructor(initial: Session | null, preferences: Preferences | null = null) {
     this.value = structuredClone(initial);
+    this.preferences = structuredClone(preferences);
   }
 
   async get(key: string, type: 'json') {
-    assert.equal(key, SESSION_KEY);
     assert.equal(type, 'json');
     this.operations.push('get');
-    return structuredClone(this.value);
+    if (key === SESSION_KEY) return structuredClone(this.value);
+    assert.equal(key, PREFERENCES_KEY);
+    return structuredClone(this.preferences);
   }
 
   async put(key: string, value: string) {
-    assert.equal(key, SESSION_KEY);
     this.operations.push('put');
-    this.value = JSON.parse(value);
+    if (key === SESSION_KEY) {
+      this.value = JSON.parse(value);
+      return;
+    }
+    assert.equal(key, PREFERENCES_KEY);
+    this.preferences = JSON.parse(value);
   }
 
   async delete(key: string) {
-    assert.equal(key, SESSION_KEY);
     this.operations.push('delete');
-    this.value = null;
+    if (key === SESSION_KEY) {
+      this.value = null;
+      return;
+    }
+    assert.equal(key, PREFERENCES_KEY);
+    this.preferences = null;
   }
 }
 
-function fixture(initial: Session | null = null, fetchImpl?: FetchImpl) {
-  const kv = new MemoryKV(initial);
+function fixture(
+  initial: Session | null = null,
+  fetchImpl?: FetchImpl,
+  preferences: Preferences | null = null,
+) {
+  const kv = new MemoryKV(initial, preferences);
   const env: Env = { OPENZHER_KV: kv, SYNC_SECRET: SECRET };
   let nowSeconds = NOW;
   const worker = createWorkerHandler({
@@ -109,7 +144,7 @@ function assertBare404(response: Response) {
 
 test('auth and protocol failures look identical across paths and methods, before KV or body access', async () => {
   const { kv, env, request, worker, send } = fixture(SESSION);
-  for (const path of ['/v1/session', '/v1/session/refresh', '/unexpected', '/']) {
+  for (const path of ['/v1/session', '/v1/session/refresh', '/v1/preferences', '/unexpected', '/']) {
     for (const method of ['GET', 'PUT', 'POST', 'DELETE', 'HEAD', 'OPTIONS', 'PATCH']) {
       for (const authorization of ['', 'Basic abc', 'Bearer wrong', `Bearer ${SECRET}, bogus`]) {
         const incoming = request(path, { method, authorization });
@@ -127,6 +162,7 @@ test('auth and protocol failures look identical across paths and methods, before
   assertBare404(await send('http://sync.example/v1/session'));
   assertBare404(await send('http://localhost.example/v1/session'));
   assertBare404(await send('http://[::1]/v1/session'));
+  assertBare404(await send('http://localhost:8787/v1/preferences'));
   assert.deepEqual(kv.operations, []);
 
   assert.equal((await send('http://localhost:8787/v1/session')).status, 200);
@@ -150,7 +186,7 @@ test('authenticated routing errors and sanitized internal errors carry security 
   const notFound = await send('/other');
   assert.equal(notFound.status, 404);
   assert.deepEqual(await notFound.json(), { error: 'not_found' });
-  for (const path of ['/v1/session', '/v1/session/refresh']) {
+  for (const path of ['/v1/session', '/v1/session/refresh', '/v1/preferences']) {
     const unsupported = await send(path, { method: 'OPTIONS' });
     assert.equal(unsupported.status, 405);
     assert.deepEqual(await unsupported.json(), { error: 'method_not_allowed' });
@@ -214,6 +250,96 @@ test('GET, PUT, conditional GET and DELETE use one allowlisted session', async (
   assert.equal(deleted.body, null);
   assert.equal(kv.value, null);
   assert.deepEqual(await (await send('/v1/session')).json(), { hasSession: false });
+});
+
+test('GET, PUT, conditional GET and DELETE use an independent allowlisted preferences key', async () => {
+  const { kv, send } = fixture();
+  const empty = await send('/v1/preferences');
+  assert.equal(empty.status, 200);
+  assert.deepEqual(await empty.json(), { hasPreferences: false });
+  assert.equal(empty.headers.has('etag'), false);
+
+  const saved = await send('/v1/preferences', {
+    method: 'PUT',
+    body: JSON.stringify({
+      ...PREFERENCES,
+      schemaVersion: 99,
+      version: 42,
+      updatedAt: 42,
+      expectedVersion: 0,
+      extra: SECRET,
+      favoriteDevicesByProject: {
+        ' PROJECT-1 ': ['easygo:NORTH', 'easygo:NORTH'],
+      },
+      quickDeviceOrderByProject: PREFERENCES.quickDeviceOrderByProject,
+      doorLocations: PREFERENCES.doorLocations,
+      disabledDoorLocationKeys: ['easygo:SOUTH', 'easygo:SOUTH'],
+    }),
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.headers.get('etag'), '"1"');
+  const expected: Preferences = {
+    ...PREFERENCES,
+    updatedAt: NOW,
+    favoriteDevicesByProject: { 'PROJECT-1': ['easygo:NORTH'] },
+  };
+  assert.deepEqual(await saved.json(), { hasPreferences: true, preferences: expected });
+  assert.deepEqual(kv.preferences, expected);
+  assert.equal(kv.value, null);
+
+  for (const tag of ['"1"', '1', 'W/"1"', '"0", W/"1"']) {
+    const response = await send('/v1/preferences', { headers: { 'If-None-Match': tag } });
+    assert.equal(response.status, 304);
+    assert.equal(response.body, null);
+    assert.equal(response.headers.get('etag'), '"1"');
+  }
+  const found = await send('/v1/preferences', { headers: { 'If-None-Match': '"0"' } });
+  assert.equal(found.status, 200);
+  assert.deepEqual(await found.json(), { hasPreferences: true, preferences: expected });
+
+  const conflict = await send('/v1/preferences', {
+    method: 'PUT',
+    body: JSON.stringify({ ...expected, expectedVersion: 0 }),
+  });
+  assert.equal(conflict.status, 409);
+  assert.deepEqual(await conflict.json(), { error: 'version_conflict', version: 1 });
+
+  const deleted = await send('/v1/preferences', { method: 'DELETE' });
+  assert.equal(deleted.status, 204);
+  assert.equal(deleted.body, null);
+  assert.equal(kv.preferences, null);
+});
+
+test('preferences PUT rejects invalid payloads and bodies over the byte limit', async () => {
+  const { kv, send } = fixture();
+  for (const body of [
+    '{',
+    JSON.stringify({ ...PREFERENCES, favoriteDevicesByProject: [] }),
+    JSON.stringify({ ...PREFERENCES, doorLocations: { bad: { ...PREFERENCES.doorLocations['easygo:NORTH'], latitude: 91 } } }),
+    JSON.stringify({ ...PREFERENCES, disabledDoorLocationKeys: [' '] }),
+    JSON.stringify({ ...PREFERENCES, expectedVersion: -1 }),
+  ]) {
+    const response = await send('/v1/preferences', { method: 'PUT', body });
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), { error: 'invalid_payload' });
+  }
+  for (const options of [
+    { headers: { 'Content-Length': '32769' }, body: '{}' },
+    { body: JSON.stringify({ ...PREFERENCES, doorLocations: {}, disabledDoorLocationKeys: ['你'.repeat(17000)] }) },
+  ]) {
+    const response = await send('/v1/preferences', { method: 'PUT', ...options });
+    assert.equal(response.status, 413);
+    assert.deepEqual(await response.json(), { error: 'payload_too_large' });
+  }
+  assert.equal(kv.preferences, null);
+});
+
+test('DELETE session purges both session and preferences', async () => {
+  const { kv, send } = fixture(SESSION, undefined, PREFERENCES);
+  const deleted = await send('/v1/session', { method: 'DELETE' });
+  assert.equal(deleted.status, 204);
+  assert.equal(kv.value, null);
+  assert.equal(kv.preferences, null);
 });
 
 test('PUT rejects oversize bodies by declared and actual UTF-8 byte length and accepts the exact limit', async () => {

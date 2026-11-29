@@ -1,6 +1,21 @@
-import { readPutPayload, readRequestBody, readStoredSession, SESSION_KEY } from './schema.ts';
+import {
+  PREFERENCES_KEY,
+  readPreferencesPutPayload,
+  readPutPayload,
+  readRequestBody,
+  readStoredPreferences,
+  readStoredSession,
+  SESSION_KEY,
+} from './schema.ts';
 import { isAuthorized, respond } from './security.ts';
-import type { Env, ExecutionContext, FetchImpl, ScheduledController, Session } from './types.ts';
+import type {
+  Env,
+  ExecutionContext,
+  FetchImpl,
+  Preferences,
+  ScheduledController,
+  Session,
+} from './types.ts';
 import { refreshZhuzherSession } from './zhuzher.ts';
 
 const REFRESH_WINDOW_SECONDS = 259200;
@@ -25,6 +40,14 @@ function readSession(env: Env): Promise<Session | null> {
 
 function writeSession(env: Env, session: Session): Promise<void> {
   return env.OPENZHER_KV.put(SESSION_KEY, JSON.stringify(session));
+}
+
+function readPreferences(env: Env): Promise<Preferences | null> {
+  return env.OPENZHER_KV.get(PREFERENCES_KEY, 'json').then(readStoredPreferences);
+}
+
+function writePreferences(env: Env, preferences: Preferences): Promise<void> {
+  return env.OPENZHER_KV.put(PREFERENCES_KEY, JSON.stringify(preferences));
 }
 
 export function createWorkerHandler({
@@ -68,6 +91,10 @@ export function createWorkerHandler({
 
   return {
     async fetch(request: Request, env: Env, _ctx?: ExecutionContext): Promise<Response> {
+      const requestUrl = new URL(request.url);
+      if (requestUrl.pathname === '/v1/preferences' && requestUrl.protocol !== 'https:') {
+        return respond(404);
+      }
       try {
         if (!await isAuthorized(request, env.SYNC_SECRET)) return respond(404);
       } catch {
@@ -93,6 +120,49 @@ export function createWorkerHandler({
             return respond(502, { error: 'upstream_refresh_failed', code: result.code });
           }
           return respond(200, { hasSession: true, ...result }, result.session.version);
+        }
+
+        if (pathname === '/v1/preferences') {
+          switch (request.method) {
+            case 'GET': {
+              const preferences = await readPreferences(env);
+              if (!preferences) return respond(200, { hasPreferences: false });
+              if (matchesVersion(request.headers.get('If-None-Match'), preferences.version)) {
+                return respond(304, null, preferences.version);
+              }
+              return respond(200, { hasPreferences: true, preferences }, preferences.version);
+            }
+            case 'PUT': {
+              let payload: ReturnType<typeof readPreferencesPutPayload>;
+              try {
+                const bytes = await readRequestBody(request);
+                if (bytes === null) return respond(413, { error: 'payload_too_large' });
+                payload = readPreferencesPutPayload(JSON.parse(decoder.decode(bytes)));
+              } catch {
+                return respond(400, { error: 'invalid_payload' });
+              }
+              if (!payload) return respond(400, { error: 'invalid_payload' });
+
+              const existing = await readPreferences(env);
+              const version = existing?.version ?? 0;
+              if (payload.expectedVersion !== undefined && payload.expectedVersion !== version) {
+                return respond(409, { error: 'version_conflict', version });
+              }
+              const preferences: Preferences = {
+                ...payload.data,
+                schemaVersion: 1,
+                version: version + 1,
+                updatedAt: Math.floor(now() / 1000),
+              };
+              await writePreferences(env, preferences);
+              return respond(200, { hasPreferences: true, preferences }, preferences.version);
+            }
+            case 'DELETE':
+              await env.OPENZHER_KV.delete(PREFERENCES_KEY);
+              return respond(204);
+            default:
+              return respond(405, { error: 'method_not_allowed' });
+          }
         }
 
         if (pathname !== '/v1/session') return respond(404, { error: 'not_found' });
@@ -136,7 +206,10 @@ export function createWorkerHandler({
             return respond(200, { hasSession: true, session }, session.version);
           }
           case 'DELETE':
-            await env.OPENZHER_KV.delete(SESSION_KEY);
+            await Promise.all([
+              env.OPENZHER_KV.delete(SESSION_KEY),
+              env.OPENZHER_KV.delete(PREFERENCES_KEY),
+            ]);
             return respond(204);
           default:
             return respond(405, { error: 'method_not_allowed' });

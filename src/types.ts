@@ -58,3 +58,25 @@ export type Session = SessionData & {
   lastRefreshStatus: 'never' | 'ok' | 'failed';
   lastRefreshErrorCode: number | null;
 };
+
+export type DoorLocationRecord = {
+  deviceKey: string;
+  deviceName: string;
+  latitude: number;
+  longitude: number;
+  accuracyMeters: number;
+  savedAt: string;
+};
+
+export type PreferencesData = {
+  favoriteDevicesByProject: Record<string, string[]>;
+  quickDeviceOrderByProject: Record<string, string[]>;
+  doorLocations: Record<string, DoorLocationRecord>;
+  disabledDoorLocationKeys: string[];
+};
+
+export type Preferences = PreferencesData & {
+  schemaVersion: 1;
+  version: number;
+  updatedAt: number;
+};
