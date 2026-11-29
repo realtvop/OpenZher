@@ -11,6 +11,7 @@ class AuthRepository {
 
   UserSession? _currentSession;
   Future<void> _sessionOperation = Future.value();
+  Future<void> _preferencesOperation = Future.value();
   Future<UserSession?>? _sessionRefresh;
 
   AuthRepository({
@@ -28,6 +29,12 @@ class AuthRepository {
   Future<T> _runSessionOperation<T>(Future<T> Function() operation) {
     final result = _sessionOperation.then((_) => operation());
     _sessionOperation = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
+  Future<T> _runPreferencesOperation<T>(Future<T> Function() operation) {
+    final result = _preferencesOperation.then((_) => operation());
+    _preferencesOperation = result.then<void>((_) {}, onError: (Object _) {});
     return result;
   }
 
@@ -160,9 +167,14 @@ class AuthRepository {
     }
     final savedConfig = _configForSnapshot(config, snapshot);
     final session = await _applyCloudSnapshot(snapshot, savedConfig);
+    try {
+      await syncCloudPreferences(force: true);
+    } catch (_) {
+      // Session connection remains usable when preference sync is unavailable.
+    }
     return CloudConnectResult(
       outcome: CloudConnectOutcome.connectedWithSession,
-      config: savedConfig,
+      config: cloudSyncConfig ?? savedConfig,
       session: session,
     );
   });
@@ -206,11 +218,17 @@ class AuthRepository {
         snapshot: snapshot,
         expectedVersion: 0,
       );
-      return await _applyCloudSnapshot(
+      final applied = await _applyCloudSnapshot(
         saved,
         _configForSnapshot(config, saved),
         previousUserId: previousUserId ?? '',
       );
+      try {
+        await syncCloudPreferences(force: true);
+      } catch (_) {
+        // The session is initialized even when preference sync is unavailable.
+      }
+      return applied;
     } catch (_) {
       try {
         await _storage.clearSession();
@@ -228,6 +246,102 @@ class AuthRepository {
   }) => _runSessionOperation(
     () => _syncCloudSession(force: force, throwOnError: throwOnError),
   );
+
+  Future<bool> syncCloudPreferences({
+    bool force = false,
+    bool throwOnError = false,
+  }) => _runPreferencesOperation(
+    () => _syncCloudPreferences(force: force, throwOnError: throwOnError),
+  );
+
+  Future<bool> _syncCloudPreferences({
+    required bool force,
+    required bool throwOnError,
+  }) async {
+    final config = cloudSyncConfig;
+    if (!isCloudSyncMode || config == null) return false;
+
+    try {
+      final result = await _cloudSyncClient.fetchPreferences(
+        workerUrl: config.workerUrl,
+        secret: config.secret,
+        ifNoneMatchVersion: force ? null : config.preferencesSyncedVersion,
+      );
+      if (result.isNotModified) return false;
+
+      final snapshot = result.snapshot;
+      if (snapshot == null) {
+        final local = _storage.readLocalCloudPreferences();
+        if (!local.isEmpty) {
+          final saved = await _cloudSyncClient.putPreferences(
+            workerUrl: config.workerUrl,
+            secret: config.secret,
+            snapshot: local,
+            expectedVersion: 0,
+          );
+          await _savePreferencesSyncedVersion(saved.version);
+        } else {
+          await _savePreferencesSyncedVersion(0);
+        }
+        return false;
+      }
+
+      await _storage.applyCloudPreferences(snapshot);
+      await _savePreferencesSyncedVersion(snapshot.version);
+      return true;
+    } on CloudSyncException {
+      if (throwOnError) rethrow;
+      return false;
+    } catch (_) {
+      if (throwOnError) rethrow;
+      return false;
+    }
+  }
+
+  Future<void> pushCloudPreferences() => _runPreferencesOperation(() async {
+    final config = cloudSyncConfig;
+    if (!isCloudSyncMode || config == null) return;
+
+    final local = _storage.readLocalCloudPreferences();
+    try {
+      final saved = await _cloudSyncClient.putPreferences(
+        workerUrl: config.workerUrl,
+        secret: config.secret,
+        snapshot: local,
+        expectedVersion: config.preferencesSyncedVersion,
+      );
+      await _savePreferencesSyncedVersion(saved.version);
+    } on CloudSyncException catch (error) {
+      if (!error.isVersionConflict) return;
+      try {
+        final latest = await _cloudSyncClient.fetchPreferences(
+          workerUrl: config.workerUrl,
+          secret: config.secret,
+        );
+        final latestVersion = latest.snapshot?.version ?? 0;
+        final currentLocal = _storage.readLocalCloudPreferences();
+        final saved = await _cloudSyncClient.putPreferences(
+          workerUrl: config.workerUrl,
+          secret: config.secret,
+          snapshot: currentLocal,
+          expectedVersion: latestVersion,
+        );
+        await _savePreferencesSyncedVersion(saved.version);
+      } catch (_) {
+        // The local preference write already succeeded; retry on a later push.
+      }
+    } catch (_) {
+      // The local preference write already succeeded; retry on a later push.
+    }
+  });
+
+  Future<void> _savePreferencesSyncedVersion(int version) async {
+    final latest = _storage.getCloudSyncConfig();
+    if (latest == null) return;
+    await _storage.saveCloudSyncConfig(
+      latest.copyWith(preferencesSyncedVersion: version),
+    );
+  }
 
   Future<UserSession?> _syncCloudSession({
     bool force = false,

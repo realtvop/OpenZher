@@ -76,6 +76,20 @@ class AccessRepository {
   List<String> getQuickDeviceOrder(String projectCode) =>
       _storage.getQuickDeviceOrder(projectCode);
 
+  List<AccessDevice> applyFavoritesFromStorage(
+    List<AccessDevice> devices,
+    String projectCode,
+  ) {
+    final favoriteKeys = _storage.getFavoriteDeviceKeys(projectCode);
+    return devices
+        .map(
+          (device) => device.copyWith(
+            isFavorite: favoriteKeys.contains(device.uniqueKey),
+          ),
+        )
+        .toList(growable: false);
+  }
+
   Future<void> saveAutoUnlockSettings(AutoUnlockSettings settings) =>
       _storage.saveAutoUnlockSettings(settings);
 

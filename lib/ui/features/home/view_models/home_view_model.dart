@@ -363,6 +363,11 @@ class HomeViewModel extends ChangeNotifier {
 
     try {
       if (!await _canLoadAuthenticatedData() || !isCurrentLoad()) return;
+      if (_authRepository.isCloudSyncMode) {
+        await _authRepository.syncCloudPreferences();
+        if (!isCurrentLoad()) return;
+        reloadSyncedPreferencesFromStorage();
+      }
       final snapshot = await _accessRepository.loadDashboard(
         selectedHouse: selectedHouse,
         onQrRefreshReady: (house, config, refresh) {
@@ -385,12 +390,26 @@ class HomeViewModel extends ChangeNotifier {
   void _applyDashboardSnapshot(AccessDashboardSnapshot snapshot) {
     _currentHouse = snapshot.currentHouse;
     _houses = snapshot.houses;
-    _devices = snapshot.devices;
+    _devices = _accessRepository.applyFavoritesFromStorage(
+      snapshot.devices,
+      snapshot.currentHouse.projectCode,
+    );
     _userMobile = snapshot.userMobile;
     _userDisplayName = snapshot.userDisplayName;
     _quickDeviceOrder = _accessRepository.getQuickDeviceOrder(
       snapshot.currentHouse.projectCode,
     );
+  }
+
+  void reloadSyncedPreferencesFromStorage() {
+    final projectCode = _currentHouse?.projectCode ?? '';
+    _autoUnlockSettings = _accessRepository.getAutoUnlockSettings();
+    _quickDeviceOrder = _accessRepository.getQuickDeviceOrder(projectCode);
+    _devices = _accessRepository.applyFavoritesFromStorage(
+      _devices,
+      projectCode,
+    );
+    notifyListeners();
   }
 
   void _setQrContext(HouseInfo house, PodConfigDto config) {
@@ -466,6 +485,7 @@ class HomeViewModel extends ChangeNotifier {
         .map((d) => d.copyWith(isFavorite: favorites.contains(d.uniqueKey)))
         .toList();
     notifyListeners();
+    unawaited(_authRepository.pushCloudPreferences());
   }
 
   Future<void> reorderQuickDevices(List<String> orderedKeys) async {
@@ -482,6 +502,7 @@ class HomeViewModel extends ChangeNotifier {
     await _accessRepository.saveQuickDeviceOrder(projectCode, normalized);
     _quickDeviceOrder = normalized;
     notifyListeners();
+    unawaited(_authRepository.pushCloudPreferences());
   }
 
   Future<OpenDoorResult> openDoor(
@@ -604,6 +625,7 @@ class HomeViewModel extends ChangeNotifier {
     await _accessRepository.saveAutoUnlockSettings(updated);
     _autoUnlockSettings = updated;
     notifyListeners();
+    unawaited(_authRepository.pushCloudPreferences());
   }
 
   Future<void> setDoorLocationDisabled(
@@ -618,6 +640,7 @@ class HomeViewModel extends ChangeNotifier {
     await _accessRepository.saveAutoUnlockSettings(updated);
     _autoUnlockSettings = updated;
     notifyListeners();
+    unawaited(_authRepository.pushCloudPreferences());
   }
 
   Future<void> _saveDoorLocation(DoorLocation location) async {
@@ -626,6 +649,7 @@ class HomeViewModel extends ChangeNotifier {
     await _accessRepository.saveAutoUnlockSettings(updated);
     _autoUnlockSettings = updated;
     notifyListeners();
+    unawaited(_authRepository.pushCloudPreferences());
   }
 
   Future<String?> setAutoUnlockEnabled(bool enabled) async {
@@ -735,16 +759,28 @@ class HomeViewModel extends ChangeNotifier {
           message: '云端会话已清除',
         );
       }
+      final prefsUpdated = await _authRepository.syncCloudPreferences(
+        force: true,
+        throwOnError: true,
+      );
+      reloadSyncedPreferencesFromStorage();
       final current = cloudSyncConfig;
       unawaited(_watchSyncService.syncIfAvailable(current));
-      final unchanged = current?.syncedVersion == previous.syncedVersion &&
+      final unchanged =
+          current?.syncedVersion == previous.syncedVersion &&
           current?.lastRefreshStatus == previous.lastRefreshStatus &&
           current?.lastRefreshErrorCode == previous.lastRefreshErrorCode;
       return CloudManualSyncResult(
-        status: unchanged
+        status: prefsUpdated
+            ? CloudManualSyncStatus.synced
+            : unchanged
             ? CloudManualSyncStatus.upToDate
             : CloudManualSyncStatus.synced,
-        message: unchanged ? '会话已是最新' : '云端会话已同步',
+        message: prefsUpdated
+            ? '云端偏好已同步'
+            : unchanged
+            ? '会话已是最新'
+            : '云端会话已同步',
         session: session,
       );
     } on CloudSyncException catch (error) {

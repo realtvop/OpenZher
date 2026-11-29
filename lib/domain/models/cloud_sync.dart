@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../../data/models/api_models.dart';
+import 'auto_unlock_settings.dart';
 import 'user_session.dart';
 
 enum AuthMode { local, cloudSync }
@@ -58,6 +59,7 @@ class CloudSyncConfig {
   final String workerUrl;
   final String secret;
   final int? syncedVersion;
+  final int? preferencesSyncedVersion;
   final DateTime? lastSyncedAt;
   final DateTime? lastRefreshedAt;
   final CloudRefreshStatus lastRefreshStatus;
@@ -67,6 +69,7 @@ class CloudSyncConfig {
     required String workerUrl,
     required String secret,
     this.syncedVersion,
+    this.preferencesSyncedVersion,
     DateTime? lastSyncedAt,
     DateTime? lastRefreshedAt,
     this.lastRefreshStatus = CloudRefreshStatus.never,
@@ -81,6 +84,7 @@ class CloudSyncConfig {
         workerUrl: json['workerUrl'] as String,
         secret: json['secret'] as String,
         syncedVersion: json['syncedVersion'] as int?,
+        preferencesSyncedVersion: json['preferencesSyncedVersion'] as int?,
         lastSyncedAt: _readTime(json['lastSyncedAt']),
         lastRefreshedAt: _readTime(json['lastRefreshedAt']),
         lastRefreshStatus: CloudRefreshStatus.values.byName(
@@ -96,6 +100,7 @@ class CloudSyncConfig {
     'workerUrl': workerUrl,
     'secret': secret,
     'syncedVersion': syncedVersion,
+    'preferencesSyncedVersion': preferencesSyncedVersion,
     'lastSyncedAt': lastSyncedAt?.toIso8601String(),
     'lastRefreshedAt': lastRefreshedAt?.toIso8601String(),
     'lastRefreshStatus': lastRefreshStatus.name,
@@ -106,6 +111,7 @@ class CloudSyncConfig {
     String? workerUrl,
     String? secret,
     Object? syncedVersion = _unspecified,
+    Object? preferencesSyncedVersion = _unspecified,
     Object? lastSyncedAt = _unspecified,
     Object? lastRefreshedAt = _unspecified,
     CloudRefreshStatus? lastRefreshStatus,
@@ -116,6 +122,9 @@ class CloudSyncConfig {
     syncedVersion: identical(syncedVersion, _unspecified)
         ? this.syncedVersion
         : syncedVersion as int?,
+    preferencesSyncedVersion: identical(preferencesSyncedVersion, _unspecified)
+        ? this.preferencesSyncedVersion
+        : preferencesSyncedVersion as int?,
     lastSyncedAt: identical(lastSyncedAt, _unspecified)
         ? this.lastSyncedAt
         : lastSyncedAt as DateTime?,
@@ -186,6 +195,156 @@ class CloudSyncConfig {
       return null;
     }
   }
+}
+
+class CloudPreferencesSnapshot {
+  final int schemaVersion;
+  final int version;
+  final int updatedAt;
+  final Map<String, List<String>> favoriteDevicesByProject;
+  final Map<String, List<String>> quickDeviceOrderByProject;
+  final Map<String, DoorLocation> doorLocations;
+  final List<String> disabledDoorLocationKeys;
+
+  const CloudPreferencesSnapshot({
+    this.schemaVersion = 1,
+    required this.version,
+    required this.updatedAt,
+    this.favoriteDevicesByProject = const {},
+    this.quickDeviceOrderByProject = const {},
+    this.doorLocations = const {},
+    this.disabledDoorLocationKeys = const [],
+  });
+
+  factory CloudPreferencesSnapshot.fromJson(Map<String, dynamic> json) {
+    final schemaVersion = json['schemaVersion'];
+    final version = json['version'];
+    final updatedAt = json['updatedAt'];
+    if (schemaVersion is! int ||
+        schemaVersion != 1 ||
+        version is! int ||
+        version < 1 ||
+        updatedAt is! int ||
+        updatedAt < 0) {
+      throw const FormatException('无效的云端偏好');
+    }
+
+    final favorites = _readProjectLists(json['favoriteDevicesByProject']);
+    final quickOrder = _readProjectLists(json['quickDeviceOrderByProject']);
+    final locations = _readDoorLocations(json['doorLocations']);
+    final disabled = _readStringList(json['disabledDoorLocationKeys']);
+    if (favorites == null ||
+        quickOrder == null ||
+        locations == null ||
+        disabled == null) {
+      throw const FormatException('无效的云端偏好');
+    }
+
+    return CloudPreferencesSnapshot(
+      schemaVersion: schemaVersion,
+      version: version,
+      updatedAt: updatedAt,
+      favoriteDevicesByProject: favorites,
+      quickDeviceOrderByProject: quickOrder,
+      doorLocations: locations,
+      disabledDoorLocationKeys: disabled,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'schemaVersion': schemaVersion,
+    'version': version,
+    'updatedAt': updatedAt,
+    'favoriteDevicesByProject': favoriteDevicesByProject,
+    'quickDeviceOrderByProject': quickDeviceOrderByProject,
+    'doorLocations': {
+      for (final entry in doorLocations.entries)
+        entry.key: entry.value.toJson(),
+    },
+    'disabledDoorLocationKeys': disabledDoorLocationKeys,
+  };
+
+  bool get isEmpty =>
+      favoriteDevicesByProject.values.every((value) => value.isEmpty) &&
+      quickDeviceOrderByProject.values.every((value) => value.isEmpty) &&
+      doorLocations.isEmpty &&
+      disabledDoorLocationKeys.isEmpty;
+}
+
+Map<String, List<String>>? _readProjectLists(Object? raw) {
+  if (raw is! Map) return null;
+  final result = <String, List<String>>{};
+  for (final entry in raw.entries) {
+    final key = entry.key;
+    final values = _readStringList(entry.value);
+    if (key is! String ||
+        key.trim().isEmpty ||
+        key.length > 128 ||
+        values == null) {
+      return null;
+    }
+    result[key.trim()] = values;
+  }
+  return result;
+}
+
+List<String>? _readStringList(Object? raw) {
+  if (raw is! List) return null;
+  final result = <String>[];
+  final seen = <String>{};
+  for (final value in raw) {
+    if (value is! String || value.trim().isEmpty || value.length > 128) {
+      return null;
+    }
+    if (seen.add(value)) result.add(value);
+  }
+  return result;
+}
+
+Map<String, DoorLocation>? _readDoorLocations(Object? raw) {
+  if (raw is! Map) return null;
+  final result = <String, DoorLocation>{};
+  for (final entry in raw.entries) {
+    final key = entry.key;
+    if (key is! String ||
+        key.trim().isEmpty ||
+        key.length > 128 ||
+        entry.value is! Map) {
+      return null;
+    }
+    final rawLocation = (entry.value as Map).map(
+      (key, value) => MapEntry(key.toString(), value),
+    );
+    final deviceKey = rawLocation['deviceKey'];
+    final deviceName = rawLocation['deviceName'];
+    final latitude = rawLocation['latitude'];
+    final longitude = rawLocation['longitude'];
+    final accuracy = rawLocation['accuracyMeters'];
+    final savedAt = rawLocation['savedAt'];
+    if (deviceKey is! String ||
+        deviceKey.trim().isEmpty ||
+        deviceKey.length > 128 ||
+        deviceName is! String ||
+        deviceName.length > 256 ||
+        latitude is! num ||
+        !latitude.isFinite ||
+        latitude < -90 ||
+        latitude > 90 ||
+        longitude is! num ||
+        !longitude.isFinite ||
+        longitude < -180 ||
+        longitude > 180 ||
+        accuracy is! num ||
+        !accuracy.isFinite ||
+        accuracy < 0 ||
+        savedAt is! String ||
+        savedAt.trim().isEmpty ||
+        savedAt.length > 64) {
+      return null;
+    }
+    result[key] = DoorLocation.fromJson(rawLocation);
+  }
+  return result;
 }
 
 class CloudSessionSnapshot {

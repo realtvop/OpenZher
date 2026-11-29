@@ -6,6 +6,7 @@ import 'package:flutter_app/data/services/api_client.dart';
 import 'package:flutter_app/data/services/cloud_sync_client.dart';
 import 'package:flutter_app/data/services/device_info_service.dart';
 import 'package:flutter_app/data/services/local_storage_service.dart';
+import 'package:flutter_app/domain/models/auto_unlock_settings.dart';
 import 'package:flutter_app/domain/models/cloud_sync.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -120,6 +121,29 @@ CloudSessionSnapshot _snapshot({
     nickname: '云端昵称',
   );
 }
+
+CloudPreferencesSnapshot _preferences({int version = 1}) =>
+    CloudPreferencesSnapshot(
+      version: version,
+      updatedAt: _nowSeconds(),
+      favoriteDevicesByProject: const {
+        'PROJECT-1': ['easygo:NORTH'],
+      },
+      quickDeviceOrderByProject: const {
+        'PROJECT-1': ['easygo:NORTH', 'easygo:SOUTH'],
+      },
+      doorLocations: {
+        'easygo:NORTH': DoorLocation(
+          deviceKey: 'easygo:NORTH',
+          deviceName: '北门',
+          latitude: 25,
+          longitude: 121,
+          accuracyMeters: 5,
+          savedAt: DateTime.utc(2026, 11, 29),
+        ),
+      },
+      disabledDoorLocationKeys: const ['easygo:SOUTH'],
+    );
 
 http.Response _json(
   Map<String, dynamic> data, {
@@ -255,6 +279,192 @@ void _cloudSyncTests() {
     expect(upstreamRequests.last.headers['x-sign'], isNotEmpty);
   });
 
+  test('connect pulls cloud preferences without changing per-device auto-unlock settings', () async {
+    final session = _snapshot(version: 3);
+    final preferences = _preferences(version: 4);
+    final fixture = await _cloudFixture(
+      worker: (request) async {
+        if (request.url.path == '/v1/session') return _sessionResponse(session);
+        expect(request.url.path, '/v1/preferences');
+        return _json({
+          'hasPreferences': true,
+          'preferences': preferences.toJson(),
+        });
+      },
+    );
+    await fixture.storage.saveTokenData(session.token);
+    final oldLocation = DoorLocation(
+      deviceKey: 'easygo:OLD',
+      deviceName: '旧门',
+      latitude: 24,
+      longitude: 120,
+      accuracyMeters: 10,
+      savedAt: DateTime.utc(2026, 1, 1),
+    );
+    await fixture.storage.saveAutoUnlockSettings(
+      AutoUnlockSettings(
+        enabled: true,
+        radiusMeters: 20,
+        priority: AutoUnlockPriority.bluetoothFirst,
+        doorLocations: {'easygo:OLD': oldLocation},
+        disabledDoorLocationKeys: const {'easygo:OLD'},
+      ),
+    );
+    await fixture.storage.saveFavoriteDeviceKeys('PROJECT-1', {'easygo:OLD'});
+    await fixture.storage.saveQuickDeviceOrder('PROJECT-1', ['easygo:OLD']);
+
+    final result = await fixture.repository.connectCloudSync(
+      workerUrl: _workerUrl,
+      secret: _secret,
+    );
+
+    expect(result.config.preferencesSyncedVersion, 4);
+    expect(
+      fixture.storage.getFavoriteDeviceKeys('PROJECT-1'),
+      {'easygo:NORTH'},
+    );
+    expect(
+      fixture.storage.getQuickDeviceOrder('PROJECT-1'),
+      ['easygo:NORTH', 'easygo:SOUTH'],
+    );
+    final settings = fixture.storage.getAutoUnlockSettings();
+    expect(settings.enabled, true);
+    expect(settings.radiusMeters, 20);
+    expect(settings.priority, AutoUnlockPriority.bluetoothFirst);
+    expect(settings.doorLocations.keys, {'easygo:NORTH'});
+    expect(settings.disabledDoorLocationKeys, {'easygo:SOUTH'});
+  });
+
+  test('initial cloud login uploads local preference data but no per-device settings', () async {
+    final saved = _snapshot(version: 1);
+    final uploadedPreferences = <Object?>[];
+    final preferenceBodies = <Map<String, dynamic>>[];
+    final fixture = await _cloudFixture(
+      worker: (request) async {
+        if (request.url.path == '/v1/session' && request.method == 'GET') {
+          return _json({'hasSession': false});
+        }
+        if (request.url.path == '/v1/session' && request.method == 'PUT') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          return _json({
+            'hasSession': true,
+            'session': {
+              ...saved.toJson(),
+              for (final entry in body.entries)
+                if (entry.key != 'expectedVersion') entry.key: entry.value,
+            },
+          });
+        }
+        if (request.url.path == '/v1/preferences' && request.method == 'GET') {
+          return _json({'hasPreferences': false});
+        }
+        expect(request.url.path, '/v1/preferences');
+        expect(request.method, 'PUT');
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        preferenceBodies.add(body);
+        uploadedPreferences.add(body['favoriteDevicesByProject']);
+        return _json({
+          'hasPreferences': true,
+          'preferences': {
+            ...body,
+            'schemaVersion': 1,
+            'version': 1,
+            'updatedAt': _nowSeconds(),
+          },
+        });
+      },
+      upstream: (request) async {
+        switch (request.url.path) {
+          case '/linksail/api/mobile/login':
+            return _json(
+              {'code': 200, 'result': saved.token.toJson()},
+              headers: {'set-cookie': 'sid=login-cookie; Path=/'},
+            );
+          case '/p/v1token':
+            return _json({'code': 200, 'result': _v1.toJson()});
+          case '/jtouch/api/report/v2':
+            return _json({'code': 200});
+          default:
+            fail('Unexpected upstream path ${request.url.path}');
+        }
+      },
+    );
+    await fixture.storage.saveTokenData(saved.token);
+    await fixture.storage.saveFavoriteDeviceKeys('PROJECT-1', {'easygo:NORTH'});
+    await fixture.storage.saveQuickDeviceOrder('PROJECT-1', ['easygo:NORTH']);
+    await fixture.storage.saveAutoUnlockSettings(
+      AutoUnlockSettings(
+        enabled: true,
+        radiusMeters: 20,
+        priority: AutoUnlockPriority.bluetoothFirst,
+        doorLocations: {'easygo:NORTH': _preferences().doorLocations['easygo:NORTH']!},
+        disabledDoorLocationKeys: const {'easygo:SOUTH'},
+      ),
+    );
+
+    await fixture.repository.initializeCloudSyncWithLogin(
+      workerUrl: _workerUrl,
+      secret: _secret,
+      phone: _phone,
+      smsCode: '123456',
+    );
+
+    expect(uploadedPreferences, hasLength(1));
+    final body = preferenceBodies.single;
+    expect(body['favoriteDevicesByProject'], {
+      'PROJECT-1': ['easygo:NORTH'],
+    });
+    expect(body['quickDeviceOrderByProject'], {
+      'PROJECT-1': ['easygo:NORTH'],
+    });
+    expect(body['doorLocations'], isNotEmpty);
+    expect(body['disabledDoorLocationKeys'], ['easygo:SOUTH']);
+    expect(body.containsKey('enabled'), false);
+    expect(body.containsKey('radiusMeters'), false);
+    expect(body.containsKey('priority'), false);
+    expect(fixture.repository.cloudSyncConfig?.preferencesSyncedVersion, 1);
+  });
+
+  test('pushCloudPreferences retries once after a version conflict', () async {
+    final session = _snapshot(version: 1);
+    final expectedVersions = <int?>[];
+    var conflict = true;
+    var preferenceGetCount = 0;
+    final fixture = await _cloudFixture(
+      worker: (request) async {
+        if (request.url.path == '/v1/session') return _sessionResponse(session);
+        if (request.method == 'GET') {
+          preferenceGetCount += 1;
+          if (preferenceGetCount == 1) return _json({'hasPreferences': false});
+          return _json({
+            'hasPreferences': true,
+            'preferences': _preferences(version: 5).toJson(),
+          });
+        }
+        expect(request.method, 'PUT');
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        expectedVersions.add(body['expectedVersion'] as int?);
+        if (conflict) {
+          conflict = false;
+          return _json({'error': 'version_conflict', 'version': 5}, status: 409);
+        }
+        return _json({
+          'hasPreferences': true,
+          'preferences': _preferences(version: 6).toJson(),
+        });
+      },
+    );
+    await fixture.repository.connectCloudSync(
+      workerUrl: _workerUrl,
+      secret: _secret,
+    );
+    await fixture.storage.saveFavoriteDeviceKeys('PROJECT-1', {'easygo:NORTH'});
+    await fixture.repository.pushCloudPreferences();
+
+    expect(expectedVersions, [0, 5]);
+    expect(fixture.repository.cloudSyncConfig?.preferencesSyncedVersion, 6);
+  });
+
   for (final uploadFails in [false, true]) {
     test(
       'empty Worker keeps local session and SMS initialization ${uploadFails ? 'cleans up a failed upload' : 'uploads local identity'}',
@@ -383,6 +593,9 @@ void _cloudSyncTests() {
       final fixture = await _cloudFixture(
         worker: (request) async {
           expect(request.method, 'GET');
+          if (request.url.path == '/v1/preferences') {
+            return _json({'hasPreferences': false});
+          }
           getCount++;
           if (getCount == 1) return _sessionResponse(_snapshot(expiresIn: 60));
           expect(request.headers['if-none-match'], '"1"');
@@ -410,6 +623,9 @@ void _cloudSyncTests() {
       final fixture = await _cloudFixture(
         worker: (request) async {
           workerCalls.add('${request.method} ${request.url.path}');
+          if (request.url.path == '/v1/preferences') {
+            return _json({'hasPreferences': false});
+          }
           if (workerCalls.length == 1) {
             return _sessionResponse(_snapshot(expiresIn: 60));
           }
@@ -427,6 +643,7 @@ void _cloudSyncTests() {
       final session = await fixture.repository.refreshSessionIfNeeded();
       expect(workerCalls, [
         'GET /v1/session',
+        'GET /v1/preferences',
         'GET /v1/session',
         'POST /v1/session/refresh',
       ]);
@@ -451,6 +668,9 @@ void _cloudSyncTests() {
                 'error': 'upstream_refresh_failed',
                 'code': 700,
               }, status: 502);
+            }
+            if (request.url.path == '/v1/preferences') {
+              return _json({'hasPreferences': false});
             }
             if (request.headers.containsKey('if-none-match')) {
               return http.Response('', 304);
@@ -529,6 +749,9 @@ void _cloudSyncTests() {
       final fixture = await _cloudFixture(
         worker: (request) async {
           workerMethods.add(request.method);
+          if (request.url.path == '/v1/preferences') {
+            return _json({'hasPreferences': false});
+          }
           return _sessionResponse(_snapshot());
         },
         upstream: (request) async {
@@ -541,7 +764,7 @@ void _cloudSyncTests() {
         secret: _secret,
       );
       await fixture.repository.logout();
-      expect(workerMethods, ['GET']);
+      expect(workerMethods, ['GET', 'GET']);
       expect(upstreamCalls, isEmpty);
       expect(fixture.repository.currentSession, isNull);
       expect(fixture.repository.cloudSyncConfig, isNull);
@@ -559,6 +782,9 @@ void _cloudSyncTests() {
       final fixture = await _cloudFixture(
         worker: (request) async {
           calls.add('worker ${request.method}');
+          if (request.url.path == '/v1/preferences') {
+            return _json({'hasPreferences': false});
+          }
           return request.method == 'DELETE'
               ? http.Response('', deleteStatus)
               : _sessionResponse(_snapshot());
@@ -585,6 +811,7 @@ void _cloudSyncTests() {
       deleteStatus = 204;
       await logout();
       expect(calls, [
+        'worker GET',
         'worker GET',
         '/linksail/api/logout',
         'worker DELETE',

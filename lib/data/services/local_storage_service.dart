@@ -205,6 +205,15 @@ class LocalStorageService {
     await _prefs.setStringList(key, keys.toList());
   }
 
+  Map<String, List<String>> getAllFavoriteDeviceKeys() => {
+    for (final key in _prefs.getKeys().where(
+      (key) => key.startsWith(_prefixFavorites),
+    ))
+      key.substring(_prefixFavorites.length): List.unmodifiable(
+        _prefs.getStringList(key) ?? const <String>[],
+      ),
+  };
+
   List<String> getQuickDeviceOrder(String projectCode) {
     final key =
         '$_prefixQuickDeviceOrder${projectCode.isEmpty ? "default" : projectCode}';
@@ -218,6 +227,80 @@ class LocalStorageService {
     final key =
         '$_prefixQuickDeviceOrder${projectCode.isEmpty ? "default" : projectCode}';
     await _prefs.setStringList(key, orderedKeys);
+  }
+
+  Map<String, List<String>> getAllQuickDeviceOrders() => {
+    for (final key in _prefs.getKeys().where(
+      (key) => key.startsWith(_prefixQuickDeviceOrder),
+    ))
+      key.substring(_prefixQuickDeviceOrder.length): List.unmodifiable(
+        _prefs.getStringList(key) ?? const <String>[],
+      ),
+  };
+
+  CloudPreferencesSnapshot readLocalCloudPreferences({int version = 0}) {
+    final settings = getAutoUnlockSettings();
+    return CloudPreferencesSnapshot(
+      version: version,
+      updatedAt: 0,
+      favoriteDevicesByProject: getAllFavoriteDeviceKeys(),
+      quickDeviceOrderByProject: getAllQuickDeviceOrders(),
+      doorLocations: settings.doorLocations,
+      disabledDoorLocationKeys: settings.disabledDoorLocationKeys.toList(),
+    );
+  }
+
+  Future<void> applyCloudPreferences(CloudPreferencesSnapshot snapshot) async {
+    final removals = <String>[];
+    final favoriteWrites = <String, List<String>>{};
+    final existingFavoriteKeys = _prefs.getKeys().where(
+      (key) => key.startsWith(_prefixFavorites),
+    );
+    for (final key in existingFavoriteKeys) {
+      final projectKey = key.substring(_prefixFavorites.length);
+      if (snapshot.favoriteDevicesByProject[projectKey]?.isNotEmpty != true) {
+        removals.add(key);
+      }
+    }
+    for (final entry in snapshot.favoriteDevicesByProject.entries) {
+      if (entry.value.isNotEmpty) {
+        favoriteWrites['$_prefixFavorites${entry.key}'] = entry.value;
+      }
+    }
+
+    final orderWrites = <String, List<String>>{};
+    final existingOrderKeys = _prefs.getKeys().where(
+      (key) => key.startsWith(_prefixQuickDeviceOrder),
+    );
+    for (final key in existingOrderKeys) {
+      final projectKey = key.substring(_prefixQuickDeviceOrder.length);
+      if (snapshot.quickDeviceOrderByProject[projectKey]?.isNotEmpty != true) {
+        removals.add(key);
+      }
+    }
+    for (final entry in snapshot.quickDeviceOrderByProject.entries) {
+      if (entry.value.isNotEmpty) {
+        orderWrites['$_prefixQuickDeviceOrder${entry.key}'] = entry.value;
+      }
+    }
+
+    final current = getAutoUnlockSettings();
+    final results = await Future.wait([
+      ...removals.map(_prefs.remove),
+      ...favoriteWrites.entries.map(
+        (entry) => _prefs.setStringList(entry.key, entry.value),
+      ),
+      ...orderWrites.entries.map(
+        (entry) => _prefs.setStringList(entry.key, entry.value),
+      ),
+    ]);
+    if (results.contains(false)) throw StateError('云端偏好写入失败');
+    await saveAutoUnlockSettings(
+      current.copyWith(
+        doorLocations: snapshot.doorLocations,
+        disabledDoorLocationKeys: snapshot.disabledDoorLocationKeys.toSet(),
+      ),
+    );
   }
 
   /// Returns auto-unlock preferences only when they belong to the signed-in user.

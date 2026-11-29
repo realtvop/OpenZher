@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_app/data/models/api_models.dart';
 import 'package:flutter_app/data/services/cloud_sync_client.dart';
+import 'package:flutter_app/domain/models/auto_unlock_settings.dart';
 import 'package:flutter_app/domain/models/cloud_sync.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -33,6 +34,28 @@ const _snapshot = CloudSessionSnapshot(
   },
   mobile: '13800138000',
   nickname: '昵称',
+);
+
+final _preferences = CloudPreferencesSnapshot(
+  version: 7,
+  updatedAt: 1764340000,
+  favoriteDevicesByProject: {
+    'PROJECT-1': ['easygo:NORTH'],
+  },
+  quickDeviceOrderByProject: {
+    'PROJECT-1': ['easygo:NORTH', 'easygo:SOUTH'],
+  },
+  doorLocations: {
+    'easygo:NORTH': DoorLocation(
+      deviceKey: 'easygo:NORTH',
+      deviceName: '北门',
+      latitude: 25,
+      longitude: 121,
+      accuracyMeters: 5,
+      savedAt: DateTime.utc(2026, 11, 29),
+    ),
+  },
+  disabledDoorLocationKeys: ['easygo:SOUTH'],
 );
 
 http.Response _jsonResponse(Map<String, dynamic> json, [int status = 200]) =>
@@ -223,6 +246,112 @@ void main() {
       );
     },
   );
+
+  test('fetches empty, preferences, conditional 304, and maps 404', () async {
+    var mode = 0;
+    final client = makeClient((request) async {
+      expect(request.method, 'GET');
+      expect(request.url.path, '/v1/preferences');
+      expect(request.headers['authorization'], 'Bearer $_secret');
+      if (mode == 0) return _jsonResponse({'hasPreferences': false});
+      if (mode == 1) {
+        expect(request.headers['if-none-match'], isNull);
+        return _jsonResponse({
+          'hasPreferences': true,
+          'preferences': _preferences.toJson(),
+        });
+      }
+      if (mode == 2) {
+        expect(request.headers['if-none-match'], '"7"');
+        return http.Response('', 304);
+      }
+      return http.Response('', 404);
+    });
+
+    final empty = await client.fetchPreferences(
+      workerUrl: _workerUrl,
+      secret: _secret,
+    );
+    expect(empty.hasPreferences, false);
+    mode = 1;
+    final found = await client.fetchPreferences(
+      workerUrl: _workerUrl,
+      secret: _secret,
+    );
+    expect(found.snapshot?.toJson(), _preferences.toJson());
+    mode = 2;
+    final notModified = await client.fetchPreferences(
+      workerUrl: _workerUrl,
+      secret: _secret,
+      ifNoneMatchVersion: 7,
+    );
+    expect(notModified.isNotModified, true);
+    mode = 3;
+    await expectLater(
+      client.fetchPreferences(workerUrl: _workerUrl, secret: _secret),
+      throwsA(
+        isA<CloudSyncException>().having(
+          (error) => error.isAuthOrNotFound,
+          'auth or not found',
+          true,
+        ),
+      ),
+    );
+  });
+
+  test('PUTs and deletes preferences, including version conflicts', () async {
+    var status = 200;
+    final client = makeClient((request) async {
+      expect(request.url.path, '/v1/preferences');
+      expect(request.headers['authorization'], 'Bearer $_secret');
+      if (request.method == 'PUT') {
+        expect(jsonDecode(request.body), {
+          'favoriteDevicesByProject': _preferences.favoriteDevicesByProject,
+          'quickDeviceOrderByProject': _preferences.quickDeviceOrderByProject,
+          'doorLocations': {
+            'easygo:NORTH': _preferences.doorLocations['easygo:NORTH']!
+                .toJson(),
+          },
+          'disabledDoorLocationKeys': _preferences.disabledDoorLocationKeys,
+          'expectedVersion': 6,
+        });
+        return status == 200
+            ? _jsonResponse({
+                'hasPreferences': true,
+                'preferences': _preferences.toJson(),
+              })
+            : _jsonResponse({
+                'error': 'version_conflict',
+                'version': 8,
+              }, status);
+      }
+      expect(request.method, 'DELETE');
+      return http.Response('', status == 200 ? 200 : 204);
+    });
+
+    final saved = await client.putPreferences(
+      workerUrl: _workerUrl,
+      secret: _secret,
+      snapshot: _preferences,
+      expectedVersion: 6,
+    );
+    expect(saved.toJson(), _preferences.toJson());
+    status = 409;
+    await expectLater(
+      client.putPreferences(
+        workerUrl: _workerUrl,
+        secret: _secret,
+        snapshot: _preferences,
+        expectedVersion: 6,
+      ),
+      throwsA(
+        isA<CloudSyncException>()
+            .having((error) => error.code, 'code', 409)
+            .having((error) => error.isVersionConflict, 'conflict', true),
+      ),
+    );
+    await client.deletePreferences(workerUrl: _workerUrl, secret: _secret);
+  });
 
   test('fetch normalizes 401, 403 and bare 404 into one auth error', () async {
     for (final status in [401, 403, 404]) {

@@ -114,6 +114,12 @@ class _ZhuzherAppState extends State<ZhuzherApp> {
       _handleLoginSuccess(refreshed);
       return;
     }
+    if (widget.authRepository.isCloudSyncMode) {
+      final prefsUpdated = await widget.authRepository.syncCloudPreferences();
+      if (prefsUpdated && mounted && identical(home, _homeViewModel)) {
+        home?.reloadSyncedPreferencesFromStorage();
+      }
+    }
     setState(() => _session = refreshed);
   }
 

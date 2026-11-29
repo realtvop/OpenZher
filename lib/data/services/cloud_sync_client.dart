@@ -19,6 +19,25 @@ class CloudFetchResult {
   bool get hasSession => snapshot != null;
 }
 
+class CloudPreferencesFetchResult {
+  final bool isNotModified;
+  final CloudPreferencesSnapshot? snapshot;
+
+  const CloudPreferencesFetchResult.notModified()
+    : isNotModified = true,
+      snapshot = null;
+
+  const CloudPreferencesFetchResult.empty()
+    : isNotModified = false,
+      snapshot = null;
+
+  const CloudPreferencesFetchResult.preferences(
+    CloudPreferencesSnapshot this.snapshot,
+  ) : isNotModified = false;
+
+  bool get hasPreferences => snapshot != null;
+}
+
 class CloudSyncClient {
   final http.Client _httpClient;
   final bool _allowInsecureLoopback;
@@ -68,6 +87,81 @@ class CloudSyncClient {
       },
     );
     return _readSession(_successJson(response));
+  }
+
+  Future<CloudPreferencesFetchResult> fetchPreferences({
+    required String workerUrl,
+    required String secret,
+    int? ifNoneMatchVersion,
+  }) async {
+    final response = await _request(
+      'GET',
+      '/v1/preferences',
+      workerUrl: workerUrl,
+      secret: secret,
+      ifNoneMatchVersion: ifNoneMatchVersion,
+    );
+    if (response.statusCode == 304) {
+      return const CloudPreferencesFetchResult.notModified();
+    }
+
+    final json = _successJson(response);
+    if (json['hasPreferences'] == false) {
+      return const CloudPreferencesFetchResult.empty();
+    }
+    try {
+      if (json['hasPreferences'] == true &&
+          json['preferences'] is Map<String, dynamic>) {
+        return CloudPreferencesFetchResult.preferences(
+          CloudPreferencesSnapshot.fromJson(
+            json['preferences'] as Map<String, dynamic>,
+          ),
+        );
+      }
+    } catch (_) {
+      throw _invalidResponse;
+    }
+    throw _invalidResponse;
+  }
+
+  Future<CloudPreferencesSnapshot> putPreferences({
+    required String workerUrl,
+    required String secret,
+    required CloudPreferencesSnapshot snapshot,
+    int? expectedVersion,
+  }) async {
+    final response = await _request(
+      'PUT',
+      '/v1/preferences',
+      workerUrl: workerUrl,
+      secret: secret,
+      body: {
+        'favoriteDevicesByProject': snapshot.favoriteDevicesByProject,
+        'quickDeviceOrderByProject': snapshot.quickDeviceOrderByProject,
+        'doorLocations': {
+          for (final entry in snapshot.doorLocations.entries)
+            entry.key: entry.value.toJson(),
+        },
+        'disabledDoorLocationKeys': snapshot.disabledDoorLocationKeys,
+        'expectedVersion': ?expectedVersion,
+      },
+    );
+    return _readPreferences(_successJson(response));
+  }
+
+  Future<void> deletePreferences({
+    required String workerUrl,
+    required String secret,
+  }) async {
+    final response = await _request(
+      'DELETE',
+      '/v1/preferences',
+      workerUrl: workerUrl,
+      secret: secret,
+    );
+    if (response.statusCode != 204 && response.statusCode != 200) {
+      throw _responseError(response);
+    }
   }
 
   Future<({CloudSessionSnapshot session, bool refreshed})> refreshSession({
@@ -179,6 +273,20 @@ class CloudSyncClient {
       if (json['hasSession'] == true) {
         return CloudSessionSnapshot.fromJson(
           json['session'] as Map<String, dynamic>,
+        );
+      }
+    } catch (_) {
+      throw _invalidResponse;
+    }
+    throw _invalidResponse;
+  }
+
+  CloudPreferencesSnapshot _readPreferences(Map<String, dynamic> json) {
+    try {
+      if (json['hasPreferences'] == true &&
+          json['preferences'] is Map<String, dynamic>) {
+        return CloudPreferencesSnapshot.fromJson(
+          json['preferences'] as Map<String, dynamic>,
         );
       }
     } catch (_) {
