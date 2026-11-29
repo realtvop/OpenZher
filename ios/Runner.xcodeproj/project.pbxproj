@@ -29,6 +29,7 @@
 		AA010004000000000000000C /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA010003000000000000000C /* SettingsView.swift */; };
 		AA010004000000000000000D /* WatchConnectivityReceiver.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA010003000000000000000D /* WatchConnectivityReceiver.swift */; };
 		AA010004000000000000000E /* WatchSyncBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA010003000000000000000E /* WatchSyncBridge.swift */; };
+		AA010004000000000000000F /* BleDoorService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA010003000000000000000F /* BleDoorService.swift */; };
 		AA0100050000000000000004 /* OpenZherWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = AA0100010000000000000002 /* OpenZherWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
@@ -106,6 +107,7 @@
 		AA010003000000000000000C /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		AA010003000000000000000D /* WatchConnectivityReceiver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchConnectivityReceiver.swift; sourceTree = "<group>"; };
 		AA010003000000000000000E /* WatchSyncBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchSyncBridge.swift; sourceTree = "<group>"; };
+		AA010003000000000000000F /* BleDoorService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BleDoorService.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -223,6 +225,7 @@
 				AA0100030000000000000007 /* CloudSyncClient.swift */,
 				AA0100030000000000000008 /* ZhuzherApiClient.swift */,
 				AA010003000000000000000D /* WatchConnectivityReceiver.swift */,
+				AA010003000000000000000F /* BleDoorService.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -451,6 +454,7 @@
 				AA010004000000000000000B /* DoorListView.swift in Sources */,
 				AA010004000000000000000C /* SettingsView.swift in Sources */,
 				AA010004000000000000000D /* WatchConnectivityReceiver.swift in Sources */,
+				AA010004000000000000000F /* BleDoorService.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
